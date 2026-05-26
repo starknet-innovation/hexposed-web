@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import type { AnonymityDto } from "../lib/api";
 import { abbrev } from "../lib/hex";
+import { mockStore } from "../mock/store";
+
+const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 interface Props {
   targetId: string | null;
   anonymity: AnonymityDto | null;
+  /** Address of the hunter (= "me"); used as the eliminator on a successful snipe. */
+  meAddress: string;
 }
 
 type HuntState =
@@ -13,7 +18,7 @@ type HuntState =
   | { kind: "miss"; address: string }
   | { kind: "hit"; address: string };
 
-export function Hunt({ targetId, anonymity }: Props) {
+export function Hunt({ targetId, anonymity, meAddress }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -26,25 +31,36 @@ export function Hunt({ targetId, anonymity }: Props) {
   const onPick = (address: string) => {
     if (state.kind === "identifying") return;
     setState({ kind: "identifying", address });
-    // MVP: 10–12s variable. Resolves "hit" iff the picked address actually
-    // matches the target's player_id (Poseidon([address]) == player_id).
-    // For the MVP we approximate: if the operator's candidate count is 1, the
-    // only candidate is a hit; otherwise we treat any pick as a miss.
-    // TODO: replace with the real on-chain hash check (or a backend endpoint).
+    // 10–12s variable to match the spec's pacing.
     const ms = 10000 + Math.floor(Math.random() * 2000);
     setTimeout(() => {
-      const isOnlyCandidate =
-        anonymity?.candidate_count === 1 && candidates[0] === address;
-      setState(isOnlyCandidate ? { kind: "hit", address } : { kind: "miss", address });
+      let hit: boolean;
+      if (USE_REAL) {
+        // TODO (real mode): replace with the on-chain Poseidon check — call a
+        // backend endpoint or compute Poseidon([address]) in-browser and
+        // compare to targetId. For now, approximate via the operator's filter:
+        // if the candidate set is already one, that candidate is the answer.
+        hit = anonymity?.candidate_count === 1 && candidates[0] === address;
+      } else {
+        // Mock mode: ground truth is in the store.
+        hit = targetId ? mockStore.tryIdentify(targetId, address) : false;
+      }
+      setState(hit ? { kind: "hit", address } : { kind: "miss", address });
     }, ms);
   };
 
   const onSnipe = () => {
     if (state.kind !== "hit" || !targetId) return;
-    // TODO: send `identify_player(claimed_address, player_id)` on-chain.
-    // This is a plain invoke (no SNIP-36 proof), so it can go through a
-    // connected wallet (get-starknet) once that's wired up.
-    alert(`TODO: snipe ${state.address}\nplayer_id ${targetId}`);
+    if (USE_REAL) {
+      // TODO: send `identify_player(claimed_address, player_id)` on-chain via
+      // get-starknet (plain invoke, no SNIP-36 proof needed).
+      alert(`TODO (real mode): snipe ${state.address}\nplayer_id ${targetId}`);
+      return;
+    }
+    mockStore.eliminateByIdentify(targetId, meAddress);
+    // Reset so the post-elimination state (target gone from leaderboard) is
+    // visible without the "You got them!" panel sticking around.
+    setState({ kind: "idle" });
   };
 
   if (!targetId) {

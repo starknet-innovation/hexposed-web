@@ -1,0 +1,125 @@
+// Mock api shim — same shape as src/lib/api.ts so components don't change.
+// Synchronously computes the response from `mockStore`; wrapped in Promises so
+// the polling hooks keep working unchanged.
+
+import type {
+  AnonymityDto,
+  GameInfo,
+  Leaderboard,
+  LeaderboardEntry,
+  PlayerDto,
+  RosterDto,
+} from "../lib/api";
+import {
+  EPOCH_SECONDS,
+  MOCK_K,
+  THRESHOLD_GROWTH_PER_EPOCH,
+  bitmapNumber,
+  disclosedCount,
+  filterRoster,
+  liveScore,
+  mockStore,
+} from "./store";
+
+function gameInfo(): GameInfo {
+  const s = mockStore.get();
+  const active = s.players.filter((p) => p.status === "active").length;
+  return {
+    start_timestamp: Math.floor(s.game.startMs / 1000),
+    epoch_duration_seconds: EPOCH_SECONDS,
+    threshold_growth_per_epoch: THRESHOLD_GROWTH_PER_EPOCH,
+    k: MOCK_K.toString(),
+    active_player_count: active,
+    game_ended: s.game.ended,
+    winner: s.game.winnerPlayerId ?? "0x0",
+  };
+}
+
+function leaderboardEntry(p: ReturnType<typeof mockStore.get>["players"][number], nowMs: number): LeaderboardEntry {
+  const live = liveScore(p, nowMs);
+  return {
+    player_id: p.playerId,
+    live_score: live.toString(),
+    stored_score: p.storedScore.toString(),
+    bitmap: bitmapNumber(p),
+    disclosed_count: disclosedCount(p),
+    status: p.status,
+    joined_at: Math.floor(p.joinedAtMs / 1000),
+    revealed_address: p.revealedAddress ?? null,
+  };
+}
+
+export const mockApi = {
+  async game(): Promise<GameInfo> {
+    return gameInfo();
+  },
+
+  async leaderboard(): Promise<Leaderboard> {
+    const now = Date.now();
+    const s = mockStore.get();
+    return {
+      game: gameInfo(),
+      as_of_block: null,
+      synced: true,
+      players: s.players.map((p) => leaderboardEntry(p, now)),
+    };
+  },
+
+  async player(id: string): Promise<PlayerDto> {
+    const now = Date.now();
+    const p = mockStore.get().players.find((x) => x.playerId === id);
+    if (!p) {
+      // Match the backend's "no such player" → an empty default rather than 404,
+      // so the UI degrades gracefully.
+      return {
+        bitmap: 0,
+        disclosed_count: 0,
+        stored_score: "0",
+        live_score: "0",
+        last_update_ts: 0,
+        status: "unregistered",
+      };
+    }
+    return {
+      bitmap: bitmapNumber(p),
+      disclosed_count: disclosedCount(p),
+      stored_score: p.storedScore.toString(),
+      live_score: liveScore(p, now).toString(),
+      last_update_ts: Math.floor(p.lastUpdateMs / 1000),
+      status: p.status,
+    };
+  },
+
+  async anonymity(id: string): Promise<AnonymityDto> {
+    const p = mockStore.get().players.find((x) => x.playerId === id);
+    const disclosures = p ? p.disclosures.slice() : [];
+    // Roster is always "published" in mock mode — that's the casual-game frame.
+    const candidates = filterRoster(disclosures);
+    return {
+      player_id: id,
+      disclosures,
+      extra: [],
+      candidates,
+      candidate_count: candidates.length,
+    };
+  },
+
+  async anonymityPreview(player_id: string, extra: [number, number][]): Promise<AnonymityDto> {
+    const p = mockStore.get().players.find((x) => x.playerId === player_id);
+    const disclosures = p ? p.disclosures.slice() : [];
+    const candidates = filterRoster([...disclosures, ...extra]);
+    return {
+      player_id,
+      disclosures,
+      extra,
+      candidates,
+      candidate_count: candidates.length,
+    };
+  },
+
+  async roster(): Promise<RosterDto> {
+    const players = mockStore.get().players;
+    const addrs = players.map((p) => p.address);
+    return { published: true, size: addrs.length, addresses: addrs };
+  },
+};

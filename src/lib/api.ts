@@ -1,6 +1,16 @@
-// Backend client. The base URL is configurable via VITE_BACKEND_URL; we default
-// to "" so requests hit the Vite dev-server proxy (see vite.config.ts), which
-// forwards `/v1/*` to the local backend in dev. In prod, set VITE_BACKEND_URL.
+// Backend client.
+//
+// Two modes:
+// - **Mock** (default): everything runs in-browser against a fake game with
+//   5 simulated players (see src/mock/). Lets you experiment with the UX
+//   without a backend or any on-chain interaction.
+// - **Real**: set `VITE_BACKEND_URL` (or omit it, to use the Vite dev-server
+//   proxy at /v1/*) AND set `VITE_USE_REAL_BACKEND=1`.
+//
+// In real mode the same `api` object below makes HTTP calls; in mock mode the
+// mocked `mockApi` is re-exported under the same name (no consumer changes).
+const USE_REAL =
+  (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 const BASE = (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "";
 
 // ── Shapes the backend returns (mirroring hexposed-backend/src/dto.rs) ────────
@@ -73,7 +83,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return r.json();
 }
 
-export const api = {
+const realApi = {
   game: () => get<GameInfo>("/v1/game"),
   player: (id: string) => get<PlayerDto>(`/v1/player/${id}`),
   leaderboard: () => get<Leaderboard>("/v1/leaderboard"),
@@ -82,6 +92,11 @@ export const api = {
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra }),
   roster: () => get<RosterDto>("/v1/roster"),
 };
+
+// Toggle: real backend (when VITE_USE_REAL_BACKEND=1) vs in-browser mock.
+// The mock implements the same surface — see src/mock/api.ts.
+import { mockApi } from "../mock/api";
+export const api: typeof realApi = USE_REAL ? realApi : mockApi;
 
 // ── Identity (the local user) ─────────────────────────────────────────────────
 //

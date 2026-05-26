@@ -1,39 +1,68 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { AdminBar } from "./components/AdminBar";
 import { Hunt } from "./components/Hunt";
 import { Leaderboard } from "./components/Leaderboard";
 import { PlayerInfo } from "./components/PlayerInfo";
 import { SetMe } from "./components/SetMe";
 import { api, loadMe, saveMe } from "./lib/api";
 import type { AnonymityDto, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
-import { usePolling, useNowTick } from "./hooks/usePolling";
+import { useNowTick, usePolling } from "./hooks/usePolling";
+import { useMockVersion } from "./hooks/useMockStore";
+import { mockStore } from "./mock/store";
+
+// Mock mode is the default; toggle off by setting VITE_USE_REAL_BACKEND=1.
+const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 function App() {
-  const [me, setMe] = useState<Me>(() => loadMe());
+  const storeVersion = useMockVersion();
+
+  // In mock mode `me` is driven by the AdminBar's impersonation dropdown; in
+  // real mode it's whatever the user set in localStorage (with a setup modal).
+  const [me, setMe] = useState<Me>(() => (USE_REAL ? loadMe() : derivedMe()));
+  useEffect(() => {
+    if (USE_REAL) return;
+    setMe(derivedMe());
+  }, [storeVersion]);
+
   const [editing, setEditing] = useState(false);
   const [huntTargetId, setHuntTargetId] = useState<string | null>(null);
 
   const nowSec = useNowTick(250);
+  // Mock store mutates instantly — re-poll on storeVersion so the UI doesn't
+  // wait for the next interval. Tighter interval in mock for a snappier feel.
+  const pollMs = USE_REAL ? 3000 : 500;
 
-  const { data: lb, err: lbErr } = usePolling<LB>(() => api.leaderboard(), 3000);
-  const { data: meState } = usePolling<PlayerDto>(() => api.player(me.player_id), 5000, [me.player_id]);
+  const { data: lb, err: lbErr } = usePolling<LB>(() => api.leaderboard(), pollMs, [storeVersion]);
+  const { data: meState } = usePolling<PlayerDto>(
+    () => api.player(me.player_id),
+    pollMs,
+    [me.player_id, storeVersion],
+  );
   const { data: myAnon } = usePolling<AnonymityDto>(
     () => api.anonymity(me.player_id),
-    5000,
-    [me.player_id],
+    pollMs,
+    [me.player_id, storeVersion],
   );
   const { data: targetAnon } = usePolling<AnonymityDto>(
     () =>
       huntTargetId
         ? api.anonymity(huntTargetId)
         : Promise.resolve(null as unknown as AnonymityDto),
-    5000,
-    [huntTargetId],
+    pollMs,
+    [huntTargetId, storeVersion],
   );
 
-  // You can't hunt yourself — drop the target if it's me.
+  // Hunting yourself is meaningless — drop the target if it matches `me`.
   useEffect(() => {
     if (huntTargetId === me.player_id) setHuntTargetId(null);
   }, [huntTargetId, me.player_id]);
+
+  // When impersonation changes (mock mode), clear any in-progress hunt so we
+  // don't accidentally hunt "ourselves" mid-action.
+  useEffect(() => {
+    if (USE_REAL) return;
+    setHuntTargetId(null);
+  }, [me.player_id]);
 
   const onSelectPlayer = (id: string) => {
     if (id === me.player_id) return;
@@ -50,32 +79,48 @@ function App() {
   const players = lb?.players ?? [];
   const game = lb?.game ?? null;
 
+  // The mock-store "me handle" — passed down so action handlers know which
+  // mock player to mutate when the user clicks Disclose.
+  const myHandle = useMemo(
+    () => (USE_REAL ? null : mockStore.get().impersonating),
+    [storeVersion],
+  );
+
   return (
-    <div className="h-screen w-screen grid grid-cols-[1fr_25%] grid-rows-[1fr_1fr] bg-bg text-ink overflow-hidden">
-      <div className="row-span-1 col-start-1 min-h-0 border-b border-edge">
-        <PlayerInfo
-          game={game}
-          me={me}
-          meState={meState}
-          myAnonymity={myAnon}
-          nowSec={nowSec}
-          onEditMe={() => setEditing(true)}
-        />
-      </div>
+    <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
+      {!USE_REAL && <AdminBar storeVersion={storeVersion} />}
 
-      <div className="row-start-2 col-start-1 min-h-0">
-        <Hunt targetId={huntTargetId} anonymity={huntTargetId ? targetAnon : null} />
-      </div>
+      <div className="flex-1 grid grid-cols-[1fr_25%] grid-rows-[1fr_1fr] min-h-0">
+        <div className="row-span-1 col-start-1 min-h-0 border-b border-edge">
+          <PlayerInfo
+            game={game}
+            me={me}
+            meState={meState}
+            myAnonymity={myAnon}
+            nowSec={nowSec}
+            myHandle={myHandle}
+            onEditMe={() => setEditing(true)}
+          />
+        </div>
 
-      <div className="row-span-2 col-start-2 min-h-0">
-        <Leaderboard
-          game={game}
-          players={players}
-          nowSec={nowSec}
-          meId={me.player_id}
-          selectedId={huntTargetId}
-          onSelect={onSelectPlayer}
-        />
+        <div className="row-start-2 col-start-1 min-h-0">
+          <Hunt
+            targetId={huntTargetId}
+            anonymity={huntTargetId ? targetAnon : null}
+            meAddress={me.address}
+          />
+        </div>
+
+        <div className="row-span-2 col-start-2 min-h-0">
+          <Leaderboard
+            game={game}
+            players={players}
+            nowSec={nowSec}
+            meId={me.player_id}
+            selectedId={huntTargetId}
+            onSelect={onSelectPlayer}
+          />
+        </div>
       </div>
 
       {editing && (
@@ -85,6 +130,15 @@ function App() {
       {lbErr && <ErrorBar message={lbErr} />}
     </div>
   );
+}
+
+/** In mock mode, derive `me` from the currently-impersonated mock player. */
+function derivedMe(): Me {
+  const s = mockStore.get();
+  const cur = s.players.find((p) => p.handle === s.impersonating);
+  return cur
+    ? { player_id: cur.playerId, address: cur.address }
+    : { player_id: "0x0", address: "0x0" };
 }
 
 function ErrorBar({ message }: { message: string }) {

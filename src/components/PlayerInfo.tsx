@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import type { AnonymityDto, GameInfo, PlayerDto } from "../lib/api";
 import { addressNibbles, fmtNum } from "../lib/hex";
 import { liveScore, ratePerMin } from "../lib/score";
+import { mockStore } from "../mock/store";
 
 interface Props {
   game: GameInfo | null;
@@ -10,13 +11,23 @@ interface Props {
   meState: PlayerDto | null;
   myAnonymity: AnonymityDto | null;
   nowSec: number;
+  /** Non-null in mock mode — the impersonated player's handle, used to drive the mock disclose action. */
+  myHandle: string | null;
   onEditMe: () => void;
 }
 
-export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, onEditMe }: Props) {
+export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, onEditMe }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<AnonymityDto | null>(null);
   const [previewing, setPreviewing] = useState(false);
+
+  // Switching impersonation in mock mode (or changing identity in real mode)
+  // should drop any in-progress digit selection — otherwise positions from the
+  // previous player's grid would carry over.
+  useEffect(() => {
+    setSelected(new Set());
+    setPreview(null);
+  }, [me.address]);
 
   const nibbles = useMemo(() => addressNibbles(me.address), [me.address]);
   const disclosed = useMemo(() => {
@@ -77,14 +88,19 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, onEditMe }:
   };
 
   const onDisclose = () => {
-    // TODO: wire to /v1/prove + /v1/submit (needs Tx A signing — burner key or wallet).
-    // Reset the selection so we can see the next pick clearly.
-    alert(
-      `TODO: disclose ${selected.size} digit(s)\n` +
-        [...selected]
-          .map((p) => `  pos=${p}  value=${nibbles[p]}`)
-          .join("\n"),
-    );
+    const positions = [...selected];
+    if (myHandle) {
+      // Mock mode: actually mutate the store. (In real mode this would call
+      // /v1/prove + /v1/submit and needs in-browser SNIP-36 signing.)
+      mockStore.disclose(myHandle, positions);
+      setSelected(new Set());
+      setPreview(null);
+    } else {
+      alert(
+        `TODO (real mode): disclose ${positions.length} digit(s)\n` +
+          positions.map((p) => `  pos=${p}  value=${nibbles[p]}`).join("\n"),
+      );
+    }
   };
 
   const currentSet = myAnonymity?.candidate_count;
