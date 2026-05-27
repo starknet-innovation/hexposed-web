@@ -22,19 +22,26 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
 
   const rows = useMemo(() => {
     const augmented = players.map((p) => {
-      const stored = BigInt(p.stored_score);
-      const lscore = liveScore(
-        { stored, count: p.disclosed_count, k, lastUpdateTs: 0, isActive: p.status === "active" },
-        // The backend already advanced stored to the join time; combined with
-        // count*k*elapsed the live score grows steadily. We approximate
-        // last_update_ts via joined_at since the polled `live_score` already
-        // accounts for everything up to "now"; we use it directly below.
-        nowSec,
-      );
-      // Prefer the freshly-polled backend live_score; client tick just keeps
-      // the display moving between polls.
       const polled = BigInt(p.live_score);
-      const display = polled > lscore ? polled : lscore;
+      // Tick smoothly between polls IFF we know when stored was last flushed.
+      // (Without that, the only safe display is the polled value — anything
+      // extrapolated from `lastUpdateTs: 0` would be `stored + count²·k·nowSec`
+      // with `nowSec` ~1.7B, which is what previously inflated the leaderboard.)
+      let display = polled;
+      if (p.last_update_ts !== undefined) {
+        const stored = BigInt(p.stored_score);
+        const ticked = liveScore(
+          {
+            stored,
+            count: p.disclosed_count,
+            k,
+            lastUpdateTs: p.last_update_ts,
+            isActive: p.status === "active",
+          },
+          nowSec,
+        );
+        display = ticked > polled ? ticked : polled;
+      }
       return { ...p, displayScore: display, perMin: ratePerMin(p.disclosed_count, k) };
     });
 

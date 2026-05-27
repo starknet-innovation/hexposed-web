@@ -23,6 +23,14 @@ export interface GameInfo {
   active_player_count: number;
   game_ended: boolean;
   winner: string;
+  /**
+   * Current minimum required disclosure count. Optional because the real
+   * backend's /v1/game payload doesn't expose it yet; the mock populates it
+   * so the threshold-countdown UI can render.
+   */
+  threshold?: number;
+  /** Wall-clock unix seconds at which `threshold` next rises. Same optionality as above. */
+  next_threshold_at?: number;
 }
 
 export interface LeaderboardEntry {
@@ -34,6 +42,14 @@ export interface LeaderboardEntry {
   status: string;          // "active" | "eliminated" | "unregistered"
   joined_at: number;
   revealed_address: string | null;
+  /**
+   * Last flush timestamp (unix seconds). Optional because the real backend's
+   * /v1/leaderboard payload doesn't (yet) include it; the in-browser mock
+   * populates it so the leaderboard's client-side tick stays in sync with
+   * PlayerInfo. When missing, consumers should fall back to the polled
+   * `live_score` directly and skip client-side extrapolation.
+   */
+  last_update_ts?: number;
 }
 
 export interface Leaderboard {

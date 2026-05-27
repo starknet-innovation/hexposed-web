@@ -88,8 +88,50 @@ const STARTING_DISCLOSURES: [string, number][] = [
 ];
 
 const K = 1n;
-const EPOCH_SECONDS = 3600;
+/**
+ * Epoch length in seconds. Drives the threshold-rise cadence — every
+ * EPOCH_SECONDS the minimum required disclosure count rises by
+ * THRESHOLD_GROWTH_PER_EPOCH. 60s for the demo (the on-chain default is much
+ * longer; we want visible movement in a 5-minute play session).
+ */
+const EPOCH_SECONDS = 60;
 const THRESHOLD_GROWTH_PER_EPOCH = 1;
+
+/**
+ * Anonymity-set multiplier: total roster = DECOY_RATIO × |SEED_PLAYERS|. With
+ * 5 seeded players that's 250 000 addresses, so an undisclosed player starts
+ * as "one in 250 000" and each nibble disclosed narrows the candidates by ~16×
+ * (so ~5 disclosures shrink the field to roughly one).
+ *
+ * Decoys are random 252-bit felts generated once at module load — same set
+ * across `reset()` so the candidate cloud is stable between simulations. We
+ * also keep a parallel `DECOY_NIBS` array of pre-parsed nibble integers so
+ * `filterRoster` doesn't re-split/parse 250 k strings every poll. Initial
+ * generation runs ~1 s on a modern laptop; memory footprint ~50 MB.
+ */
+const DECOY_RATIO = 50000;
+
+function genDecoyAddress(): string {
+  const arr = new Uint8Array(32);
+  crypto.getRandomValues(arr);
+  arr[0] &= 0x0f; // 252-bit felt: top nibble must be 0
+  let hex = "0x";
+  for (const b of arr) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
+
+const DECOY_ADDRESSES: string[] = (() => {
+  const n = SEED_PLAYERS.length * DECOY_RATIO - SEED_PLAYERS.length;
+  return Array.from({ length: n }, genDecoyAddress);
+})();
+
+/** Integer-nibble cache for each decoy address (parallel array to DECOY_ADDRESSES). */
+const DECOY_NIBS: Uint8Array[] = DECOY_ADDRESSES.map((addr) => {
+  const nibs = addressNibbles(addr);
+  const out = new Uint8Array(nibs.length);
+  for (let i = 0; i < nibs.length; i++) out[i] = parseInt(nibs[i], 16);
+  return out;
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // State
@@ -134,8 +176,10 @@ export function bitmapNumber(p: PlayerState): number {
 
 export interface GameState {
   startMs: number;
-  /** Hand-tunable threshold; the admin "advance" button bumps it. */
+  /** Minimum required disclosure count; auto-rises every EPOCH_SECONDS. */
   threshold: number;
+  /** Wall-clock time (ms) at which the next threshold rise fires. */
+  nextThresholdAtMs: number;
   ended: boolean;
   winnerPlayerId: string | null;
 }
@@ -153,29 +197,46 @@ interface MockState {
 
 type Listener = (s: MockState) => void;
 
-function initialState(): MockState {
+/**
+ * Build a fresh state. `blank=false` (the default) is the "lively spawn" used
+ * at module load: seed disclosures applied + players joined a few minutes ago.
+ * `blank=true` is what `reset()` uses — every player starts with no
+ * disclosures, score 0, joined "right now".
+ */
+function initialState(blank = false): MockState {
   const now = Date.now();
-  const players: PlayerState[] = SEED_PLAYERS.map((s) => ({
-    handle: s.handle,
-    address: s.address,
-    playerId: s.playerId,
-    disclosures: [],
-    joinedAtMs: now - s.joinedAgoSec * 1000,
-    storedScore: 0n,
-    lastUpdateMs: now - s.joinedAgoSec * 1000,
-    status: "active",
-  }));
+  const players: PlayerState[] = SEED_PLAYERS.map((s) => {
+    const joinedMs = blank ? now : now - s.joinedAgoSec * 1000;
+    return {
+      handle: s.handle,
+      address: s.address,
+      playerId: s.playerId,
+      disclosures: [],
+      joinedAtMs: joinedMs,
+      storedScore: 0n,
+      lastUpdateMs: joinedMs,
+      status: "active",
+    };
+  });
 
-  // Apply the seed disclosures in the same order, so the lazy-flush math
-  // matches what would have happened on chain.
-  for (const [handle, position] of STARTING_DISCLOSURES) {
-    const p = players.find((x) => x.handle === handle)!;
-    const value = parseInt(addressNibbles(p.address)[position], 16);
-    applyDisclose(p, [[position, value]], p.joinedAtMs + 60_000 * (p.disclosures.length + 1));
+  if (!blank) {
+    // Apply the seed disclosures in the same order, so the lazy-flush math
+    // matches what would have happened on chain.
+    for (const [handle, position] of STARTING_DISCLOSURES) {
+      const p = players.find((x) => x.handle === handle)!;
+      const value = parseInt(addressNibbles(p.address)[position], 16);
+      applyDisclose(p, [[position, value]], p.joinedAtMs + 60_000 * (p.disclosures.length + 1));
+    }
   }
 
   return {
-    game: { startMs: now - 86_400_000, threshold: 0, ended: false, winnerPlayerId: null },
+    game: {
+      startMs: blank ? now : now - 86_400_000,
+      threshold: 0,
+      nextThresholdAtMs: now + EPOCH_SECONDS * 1000,
+      ended: false,
+      winnerPlayerId: null,
+    },
     players,
     impersonating: "Alice",
   };
@@ -188,6 +249,21 @@ const listeners = new Set<Listener>();
 function bump() {
   version++;
   for (const l of listeners) l(state);
+}
+
+// ── Auto threshold rise ───────────────────────────────────────────────────────
+//
+// A single timer drives the every-EPOCH_SECONDS threshold rise. Manual and
+// automatic advances share the same path (`advanceThreshold`); each call
+// reschedules the next rise relative to "now", so a manual click also resets
+// the visible countdown. `reset()` re-arms.
+
+let thresholdTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleNextThresholdRise() {
+  if (thresholdTimer !== undefined) clearTimeout(thresholdTimer);
+  const delay = Math.max(0, state.game.nextThresholdAtMs - Date.now());
+  thresholdTimer = setTimeout(() => mockStore.advanceThreshold(), delay);
 }
 
 export const mockStore = {
@@ -207,8 +283,9 @@ export const mockStore = {
   // ── Admin actions ─────────────────────────────────────────────────────────
 
   reset() {
-    state = initialState();
+    state = initialState(true);
     bump();
+    scheduleNextThresholdRise();
   },
 
   setImpersonating(handle: string) {
@@ -220,7 +297,10 @@ export const mockStore = {
 
   /**
    * Increment the threshold and eliminate anyone now below it. Matches the
-   * contract's flow: `_flush_score` then `_eliminate(reason=1)`.
+   * contract's flow: `_flush_score` then `_eliminate(reason=1)`. Called both
+   * by the auto-timer (every EPOCH_SECONDS) and by the AdminBar's manual
+   * advance; either way it resets `nextThresholdAtMs` and the timer so the
+   * UI countdown stays in sync with the next actual rise.
    */
   advanceThreshold() {
     const t = state.game.threshold + 1;
@@ -238,8 +318,17 @@ export const mockStore = {
         finalScore: flushed.storedScore,
       };
     });
-    state = { ...state, game: { ...state.game, threshold: t }, players };
+    state = {
+      ...state,
+      game: {
+        ...state.game,
+        threshold: t,
+        nextThresholdAtMs: now + EPOCH_SECONDS * 1000,
+      },
+      players,
+    };
     bump();
+    scheduleNextThresholdRise();
   },
 
   // ── Game actions (driven by the UI's buttons) ─────────────────────────────
@@ -344,15 +433,41 @@ export function liveScore(p: PlayerState, nowMs: number): bigint {
   return p.storedScore + c * c * K * elapsed;
 }
 
-/** All addresses in the roster matching every (pos, val) in `pairs`. */
+/**
+ * All addresses in the roster matching every (pos, val) in `pairs`. Hot path
+ * with the 5 000× decoy pool: uses the precomputed `DECOY_NIBS` cache and a
+ * manual loop with early-exit so we skip the per-address `addressNibbles`
+ * split + `parseInt` on every poll.
+ */
 export function filterRoster(pairs: [number, number][]): string[] {
   const out: string[] = [];
   for (const p of state.players) {
     const nibs = addressNibbles(p.address);
-    const ok = pairs.every(([pos, val]) => parseInt(nibs[pos], 16) === val);
+    let ok = true;
+    for (const [pos, val] of pairs) {
+      if (parseInt(nibs[pos], 16) !== val) {
+        ok = false;
+        break;
+      }
+    }
     if (ok) out.push(p.address);
+  }
+  for (let i = 0; i < DECOY_ADDRESSES.length; i++) {
+    const arr = DECOY_NIBS[i];
+    let ok = true;
+    for (const [pos, val] of pairs) {
+      if (arr[pos] !== val) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) out.push(DECOY_ADDRESSES[i]);
   }
   return out;
 }
+
+// Kick off the threshold timer on module load. `reset()` re-arms it; manual
+// advances reschedule via `scheduleNextThresholdRise` in `advanceThreshold`.
+scheduleNextThresholdRise();
 
 export { K as MOCK_K, EPOCH_SECONDS, THRESHOLD_GROWTH_PER_EPOCH };

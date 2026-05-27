@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AdminBar } from "./components/AdminBar";
 import { Hunt } from "./components/Hunt";
+import type { TargetStats } from "./components/Hunt";
 import { Leaderboard } from "./components/Leaderboard";
 import { PlayerInfo } from "./components/PlayerInfo";
 import { SetMe } from "./components/SetMe";
@@ -8,6 +9,7 @@ import { api, loadMe, saveMe } from "./lib/api";
 import type { AnonymityDto, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
+import { ratePerMin } from "./lib/score";
 import { mockStore } from "./mock/store";
 
 // Mock mode is the default; toggle off by setting VITE_USE_REAL_BACKEND=1.
@@ -79,6 +81,27 @@ function App() {
   const players = lb?.players ?? [];
   const game = lb?.game ?? null;
 
+  // Stats for the player being hunted — disclosed-digit count, points/min, and
+  // canonical (points-descending) leaderboard rank. Rank uses the polled
+  // `live_score` directly so it stays stable between client ticks.
+  const targetStats = useMemo<TargetStats | null>(() => {
+    if (!huntTargetId || !game) return null;
+    const entry = players.find((p) => p.player_id === huntTargetId);
+    if (!entry) return null;
+    const sorted = [...players].sort((a, b) => {
+      const av = BigInt(a.live_score);
+      const bv = BigInt(b.live_score);
+      return av < bv ? 1 : av > bv ? -1 : 0;
+    });
+    const rank = sorted.findIndex((p) => p.player_id === huntTargetId) + 1;
+    const k = BigInt(game.k);
+    return {
+      disclosedCount: entry.disclosed_count,
+      rank,
+      perMin: ratePerMin(entry.disclosed_count, k),
+    };
+  }, [huntTargetId, players, game]);
+
   // The mock-store "me handle" — passed down so action handlers know which
   // mock player to mutate when the user clicks Disclose.
   const myHandle = useMemo(
@@ -90,7 +113,7 @@ function App() {
     <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
       {!USE_REAL && <AdminBar storeVersion={storeVersion} />}
 
-      <div className="flex-1 grid grid-cols-[1fr_25%] grid-rows-[1fr_1fr] min-h-0">
+      <div className="flex-1 grid grid-cols-[1fr_25%] grid-rows-[2fr_1fr] min-h-0">
         <div className="row-span-1 col-start-1 min-h-0 border-b border-edge">
           <PlayerInfo
             game={game}
@@ -108,6 +131,7 @@ function App() {
             targetId={huntTargetId}
             anonymity={huntTargetId ? targetAnon : null}
             meAddress={me.address}
+            targetStats={targetStats}
           />
         </div>
 

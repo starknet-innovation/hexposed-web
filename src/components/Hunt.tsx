@@ -1,7 +1,25 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { AnonymityDto } from "../lib/api";
-import { abbrev } from "../lib/hex";
+import { abbrev, addressNibbles, fmtNum } from "../lib/hex";
+import { useNowTick } from "../hooks/usePolling";
 import { mockStore } from "../mock/store";
+
+/** Stats for the target row in the leaderboard, computed in App. */
+export interface TargetStats {
+  disclosedCount: number;
+  /** 1-based rank by descending points; matches the leaderboard's default order. */
+  rank: number;
+  /** Points/min at the target's current state (count² × k × 60). */
+  perMin: bigint;
+}
+
+/**
+ * Cap on rendered candidate rows. With a 250 000-address starting roster, an
+ * undisclosed target has ~250 000 candidates — rendering them all is millions
+ * of DOM nodes (each row is one span per nibble). Cap at this and show
+ * "+ N more" until the target's disclosures narrow the field.
+ */
+const MAX_RENDERED_CANDIDATES = 200;
 
 const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
@@ -10,15 +28,17 @@ interface Props {
   anonymity: AnonymityDto | null;
   /** Address of the hunter (= "me"); used as the eliminator on a successful snipe. */
   meAddress: string;
+  /** Leaderboard-derived stats for the target row (null until first poll). */
+  targetStats: TargetStats | null;
 }
 
 type HuntState =
   | { kind: "idle" }
-  | { kind: "identifying"; address: string }
+  | { kind: "identifying"; address: string; deadline: number }
   | { kind: "miss"; address: string }
   | { kind: "hit"; address: string };
 
-export function Hunt({ targetId, anonymity, meAddress }: Props) {
+export function Hunt({ targetId, anonymity, meAddress, targetStats }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -30,9 +50,9 @@ export function Hunt({ targetId, anonymity, meAddress }: Props) {
 
   const onPick = (address: string) => {
     if (state.kind === "identifying") return;
-    setState({ kind: "identifying", address });
     // 10–12s variable to match the spec's pacing.
     const ms = 10000 + Math.floor(Math.random() * 2000);
+    setState({ kind: "identifying", address, deadline: Date.now() + ms });
     setTimeout(() => {
       let hit: boolean;
       if (USE_REAL) {
@@ -75,12 +95,29 @@ export function Hunt({ targetId, anonymity, meAddress }: Props) {
 
   return (
     <section className="bg-panel border-t border-edge h-full flex flex-col p-6 min-h-0 overflow-auto">
-      <header className="mb-4 flex items-baseline justify-between">
+      <header className="mb-4 flex items-baseline justify-between gap-4">
         <div>
           <h2 className="text-ink text-sm uppercase tracking-widest">Hunt</h2>
           <p className="text-muted text-xs mt-1 font-mono">
             target player_id <span className="text-ink">{abbrev(targetId, 8, 6)}</span>
           </p>
+          {targetStats && (
+            <ul className="text-muted text-xs mt-2 space-y-0.5">
+              <li>
+                Disclosed{" "}
+                <span className="text-ink font-mono tabular-nums">{targetStats.disclosedCount}</span>{" "}
+                digit{targetStats.disclosedCount === 1 ? "" : "s"}
+              </li>
+              <li>
+                Leaderboard rank{" "}
+                <span className="text-ink font-mono tabular-nums">{targetStats.rank}</span>
+              </li>
+              <li>
+                Points per minute{" "}
+                <span className="text-ink font-mono tabular-nums">{fmtNum(targetStats.perMin)}</span>
+              </li>
+            </ul>
+          )}
         </div>
         <div className="text-right">
           <div className="text-muted text-xs uppercase tracking-widest">candidates</div>
@@ -91,7 +128,7 @@ export function Hunt({ targetId, anonymity, meAddress }: Props) {
       </header>
 
       {state.kind === "identifying" && (
-        <Identifying address={state.address} />
+        <Identifying address={state.address} deadline={state.deadline} />
       )}
       {state.kind === "miss" && (
         <ResultMiss address={state.address} onTryAgain={() => setState({ kind: "idle" })} />
@@ -101,13 +138,30 @@ export function Hunt({ targetId, anonymity, meAddress }: Props) {
       )}
 
       {state.kind === "idle" && (
-        <Cloud candidates={candidates} onPick={onPick} />
+        <Cloud
+          candidates={candidates}
+          disclosures={anonymity?.disclosures ?? []}
+          onPick={onPick}
+        />
       )}
     </section>
   );
 }
 
-function Cloud({ candidates, onPick }: { candidates: string[]; onPick: (a: string) => void }) {
+function Cloud({
+  candidates,
+  disclosures,
+  onPick,
+}: {
+  candidates: string[];
+  disclosures: [number, number][];
+  onPick: (a: string) => void;
+}) {
+  const disclosedPositions = useMemo(
+    () => new Set(disclosures.map(([p]) => p)),
+    [disclosures],
+  );
+
   if (candidates.length === 0) {
     return (
       <p className="text-muted text-sm italic">
@@ -116,28 +170,76 @@ function Cloud({ candidates, onPick }: { candidates: string[]; onPick: (a: strin
       </p>
     );
   }
+
+  const shown = candidates.slice(0, MAX_RENDERED_CANDIDATES);
+  const hidden = candidates.length - shown.length;
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {candidates.map((addr) => (
-        <button
+    <div className="flex flex-col gap-0.5 min-h-0 overflow-auto">
+      {shown.map((addr) => (
+        <AddressLine
           key={addr}
+          address={addr}
+          disclosedPositions={disclosedPositions}
           onClick={() => onPick(addr)}
-          className="px-3 py-1.5 font-mono text-xs bg-edge/40 border border-edge text-ink rounded hover:border-accent hover:bg-accent/10 transition-colors"
-          title={addr}
-        >
-          {abbrev(addr, 8, 6)}
-        </button>
+        />
       ))}
+      {hidden > 0 && (
+        <p className="text-muted text-xs italic mt-2 px-2">
+          + {hidden.toLocaleString()} more — narrow the candidates by waiting for further
+          disclosures.
+        </p>
+      )}
     </div>
   );
 }
 
-function Identifying({ address }: { address: string }) {
+function AddressLine({
+  address,
+  disclosedPositions,
+  onClick,
+}: {
+  address: string;
+  disclosedPositions: Set<number>;
+  onClick: () => void;
+}) {
+  const nibs = addressNibbles(address);
   return (
-    <div className="flex flex-col items-center justify-center py-10 gap-4">
-      <div className="relative w-20 h-20">
+    <button
+      type="button"
+      onClick={onClick}
+      className="font-mono text-[11px] leading-tight px-2 py-0.5 text-ink/80 hover:bg-accent/10 hover:text-ink rounded text-left whitespace-nowrap"
+      title={address}
+    >
+      <span className="text-muted">0x</span>
+      {nibs.map((ch, i) => (
+        <span
+          key={i}
+          className={
+            disclosedPositions.has(i)
+              ? "text-success bg-success/15 rounded-sm"
+              : undefined
+          }
+        >
+          {ch}
+        </span>
+      ))}
+    </button>
+  );
+}
+
+function Identifying({ address, deadline }: { address: string; deadline: number }) {
+  // Re-render at ~4Hz so the displayed countdown stays accurate without
+  // hammering the render loop. Math.ceil so we count "10, 9, 8, …, 1" rather
+  // than displaying "0" for nearly a full second before the result lands.
+  const nowSec = useNowTick(250);
+  const remaining = Math.max(0, Math.ceil(deadline / 1000 - nowSec));
+  return (
+    <div className="flex flex-col items-center justify-center py-6 gap-3">
+      <div className="relative w-16 h-16 flex items-center justify-center">
         <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
         <div className="absolute inset-0 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
+        <span className="relative font-mono text-xl text-ink tabular-nums">{remaining}</span>
       </div>
       <div className="text-ink uppercase tracking-widest text-sm">Identifying…</div>
       <div className="font-mono text-xs text-muted">{abbrev(address, 12, 8)}</div>

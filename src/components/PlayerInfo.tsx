@@ -16,17 +16,29 @@ interface Props {
   onEditMe: () => void;
 }
 
+/**
+ * Pending-disclose state, mirroring Hunt's `Identifying` pacing: the user
+ * clicks Disclose, we wait ~10–12 s (visible countdown), then actually apply
+ * the disclosure. Keeps the "feels real" feel — disclosures aren't free.
+ */
+type DiscloseState =
+  | { kind: "idle" }
+  | { kind: "pending"; positions: number[]; deadline: number };
+
 export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, onEditMe }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<AnonymityDto | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [discloseState, setDiscloseState] = useState<DiscloseState>({ kind: "idle" });
 
   // Switching impersonation in mock mode (or changing identity in real mode)
   // should drop any in-progress digit selection — otherwise positions from the
-  // previous player's grid would carry over.
+  // previous player's grid would carry over. Also cancels any pending disclose
+  // so we don't end up writing to a now-stale handle.
   useEffect(() => {
     setSelected(new Set());
     setPreview(null);
+    setDiscloseState({ kind: "idle" });
   }, [me.address]);
 
   const nibbles = useMemo(() => addressNibbles(me.address), [me.address]);
@@ -43,6 +55,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
 
   const k = game ? BigInt(game.k) : 0n;
   const count = meState?.disclosed_count ?? 0;
+  const eliminated = meState?.status === "eliminated";
 
   const score = meState
     ? liveScore(
@@ -88,20 +101,34 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
   };
 
   const onDisclose = () => {
+    if (discloseState.kind === "pending") return;
     const positions = [...selected];
-    if (myHandle) {
-      // Mock mode: actually mutate the store. (In real mode this would call
-      // /v1/prove + /v1/submit and needs in-browser SNIP-36 signing.)
-      mockStore.disclose(myHandle, positions);
-      setSelected(new Set());
-      setPreview(null);
-    } else {
+    if (!myHandle) {
+      // Real mode: no wallet/signing wired yet — keep the TODO toast. The
+      // pacing slowdown only applies to the mock since the real flow's wait
+      // will come from /v1/prove + on-chain confirmation.
       alert(
         `TODO (real mode): disclose ${positions.length} digit(s)\n` +
           positions.map((p) => `  pos=${p}  value=${nibbles[p]}`).join("\n"),
       );
+      return;
     }
+    // Mock mode: pretend it takes 10–12 s (matches Hunt's Identifying pacing).
+    // Capture the impersonated handle now so an admin-bar switch mid-wait
+    // doesn't write the disclosure to the new player.
+    const handle = myHandle;
+    const ms = 10000 + Math.floor(Math.random() * 2000);
+    const deadline = Date.now() + ms;
+    setDiscloseState({ kind: "pending", positions, deadline });
+    setTimeout(() => {
+      mockStore.disclose(handle, positions);
+      setSelected(new Set());
+      setPreview(null);
+      setDiscloseState({ kind: "idle" });
+    }, ms);
   };
+
+  const disclosing = discloseState.kind === "pending";
 
   const currentSet = myAnonymity?.candidate_count;
   const previewSet = preview?.candidate_count;
@@ -129,6 +156,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
         disclosedValues={disclosedValues}
         selected={selected}
         onClick={togglePosition}
+        interactive={!eliminated && !disclosing}
       />
 
       <div className="mt-6 flex items-end gap-8">
@@ -138,11 +166,13 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
             {fmtNum(score)}
           </div>
           <div className="text-muted text-xs font-mono mt-1">
-            +{fmtNum(perMin)} / min · {count} disclosed
+            {eliminated
+              ? `frozen · ${count} disclosed`
+              : `+${fmtNum(perMin)} / min · ${count} disclosed`}
           </div>
         </div>
 
-        {selected.size > 0 && (
+        {!eliminated && selected.size > 0 && (
           <div className="border-l border-edge pl-8">
             <div className="text-muted text-xs uppercase tracking-widest">If disclosed</div>
             <div className="text-2xl font-mono text-success tabular-nums leading-tight">
@@ -155,21 +185,46 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
         )}
       </div>
 
-      <div className="mt-6 text-ink italic">
-        You are one in{" "}
-        <span className="text-accent not-italic tabular-nums">{currentSet ?? "—"}</span>
-        {selected.size > 0 && (
-          <>
-            {". "}You'd be one in{" "}
-            <span className="text-success not-italic tabular-nums">
-              {previewing ? "…" : previewSet ?? "—"}
-            </span>
-          </>
-        )}
-        .
-      </div>
+      {!eliminated && game?.next_threshold_at !== undefined && !game.game_ended && (
+        <ThresholdPanel
+          threshold={game.threshold ?? 0}
+          nextThresholdAt={game.next_threshold_at}
+          epochSec={game.epoch_duration_seconds}
+          count={count}
+          nowSec={nowSec}
+        />
+      )}
 
-      {selected.size > 0 && (
+      {eliminated ? (
+        <div className="mt-6 text-danger text-lg">
+          You've been sniped! Your total points are{" "}
+          <span className="text-ink not-italic tabular-nums font-mono">{fmtNum(score)}</span>.
+        </div>
+      ) : (
+        <div className="mt-6 text-ink italic">
+          You are one in{" "}
+          <span className="text-accent not-italic tabular-nums">{currentSet ?? "—"}</span>
+          {selected.size > 0 && (
+            <>
+              {". "}You'd be one in{" "}
+              <span className="text-success not-italic tabular-nums">
+                {previewing ? "…" : previewSet ?? "—"}
+              </span>
+            </>
+          )}
+          .
+        </div>
+      )}
+
+      {!eliminated && disclosing && (
+        <Disclosing
+          count={discloseState.kind === "pending" ? discloseState.positions.length : 0}
+          deadline={discloseState.kind === "pending" ? discloseState.deadline : 0}
+          nowSec={nowSec}
+        />
+      )}
+
+      {!eliminated && !disclosing && selected.size > 0 && (
         <div className="mt-6">
           <button
             onClick={onDisclose}
@@ -192,18 +247,120 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
   );
 }
 
+function Disclosing({
+  count,
+  deadline,
+  nowSec,
+}: {
+  count: number;
+  /** Wall-clock ms at which the disclosure completes. */
+  deadline: number;
+  /** Fractional unix seconds, already ticking from the parent. */
+  nowSec: number;
+}) {
+  // Math.ceil so we count "10, 9, …, 1" rather than landing on 0 for nearly a
+  // full second before the disclose actually applies. Mirrors Hunt's Identifying.
+  const remaining = Math.max(0, Math.ceil(deadline / 1000 - nowSec));
+  return (
+    <div className="mt-6 flex items-center gap-4">
+      <div className="relative w-12 h-12 flex items-center justify-center">
+        <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
+        <div className="absolute inset-0 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
+        <span className="relative font-mono text-base text-ink tabular-nums">{remaining}</span>
+      </div>
+      <div>
+        <div className="text-ink uppercase tracking-widest text-sm">Disclosing…</div>
+        <div className="text-muted text-xs font-mono mt-0.5">
+          {count} digit{count === 1 ? "" : "s"} pending
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ThresholdPanel({
+  threshold,
+  nextThresholdAt,
+  epochSec,
+  count,
+  nowSec,
+}: {
+  threshold: number;
+  /** Unix seconds at which the threshold next rises. */
+  nextThresholdAt: number;
+  /** Length of one epoch in seconds (= cadence between rises). */
+  epochSec: number;
+  /** "Me"'s disclosed_count. */
+  count: number;
+  /** Fractional unix seconds, ticking every 250 ms. */
+  nowSec: number;
+}) {
+  const secsToRise = Math.max(0, Math.ceil(nextThresholdAt - nowSec));
+  const nextThreshold = threshold + 1;
+  // Active players can only have count >= threshold (anyone below is eliminated
+  // at the rise). So "below" the upcoming step means count == threshold — they
+  // need at least one more disclosure to survive the next rise.
+  const above = count > threshold;
+
+  if (above) {
+    // Threshold reaches count+1 at this rise (and eliminates the player then).
+    const safeUntilUnixSec = nextThresholdAt + (count - threshold) * epochSec;
+    return (
+      <div className="mt-6 text-success text-sm">
+        You're above the threshold until{" "}
+        <span className="font-mono text-ink tabular-nums">{fmtClock(safeUntilUnixSec)}</span>.
+      </div>
+    );
+  }
+
+  const digitsNeeded = nextThreshold - count;
+  return (
+    <div className="mt-6 text-warn text-sm leading-snug">
+      Minimum required disclosure is rising to{" "}
+      <span className="font-mono text-ink tabular-nums">{nextThreshold}</span> in{" "}
+      <span className="font-mono text-ink tabular-nums">{fmtCountdown(secsToRise)}</span>.
+      <br />
+      You need to disclose{" "}
+      <span className="font-mono text-ink tabular-nums">{digitsNeeded}</span>{" "}
+      digit{digitsNeeded === 1 ? "" : "s"} before then.
+    </div>
+  );
+}
+
+/** "1:23" countdown from a seconds-remaining integer. */
+function fmtCountdown(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** "13:42:17" wall-clock (local time) from a unix-seconds value. */
+function fmtClock(unixSec: number): string {
+  const d = new Date(unixSec * 1000);
+  return (
+    String(d.getHours()).padStart(2, "0") +
+    ":" +
+    String(d.getMinutes()).padStart(2, "0") +
+    ":" +
+    String(d.getSeconds()).padStart(2, "0")
+  );
+}
+
 function AddressGrid({
   nibbles,
   disclosed,
   disclosedValues,
   selected,
   onClick,
+  interactive,
 }: {
   nibbles: string[];
   disclosed: Set<number>;
   disclosedValues: Map<number, number>;
   selected: Set<number>;
   onClick: (pos: number) => void;
+  /** When false (e.g. eliminated player), no cell is clickable; hover affordances drop. */
+  interactive: boolean;
 }) {
   // 63 nibbles across — split into rows of 21 for readability.
   const rowSize = 21;
@@ -213,21 +370,34 @@ function AddressGrid({
   }
 
   return (
-    <div className="font-mono text-2xl">
+    <div className="font-mono text-2xl flex flex-col items-center">
       {rows.map((row, ri) => (
-        <div key={ri} className="flex gap-0.5 mb-1">
+        <div key={ri} className="flex gap-0.5 mb-1 items-center">
+          {/* Leading "0x" on row 0; invisible placeholder of the same width on
+              subsequent rows so all three rows stay column-aligned. */}
+          <span
+            className={
+              "w-8 h-10 flex items-center justify-center font-mono text-lg text-muted select-none" +
+              (ri === 0 ? "" : " invisible")
+            }
+            aria-hidden={ri !== 0}
+          >
+            0x
+          </span>
           {row.map((pos) => {
             const ch = nibbles[pos];
             const isDisc = disclosed.has(pos);
             const isSel = selected.has(pos);
+            const clickable = interactive && !isDisc;
             const cls = [
               "relative w-8 h-10 flex items-center justify-center rounded select-none transition-colors",
               "border",
               isDisc
                 ? "bg-danger/25 border-danger/50 text-ink"
                 : isSel
-                  ? "bg-success/25 border-success/60 text-ink cursor-pointer"
-                  : "bg-edge/40 border-edge hover:border-muted text-ink cursor-pointer",
+                  ? "bg-success/25 border-success/60 text-ink"
+                  : "bg-edge/40 border-edge text-ink",
+              clickable ? "cursor-pointer hover:border-muted" : "",
             ].join(" ");
             return (
               <button
@@ -236,7 +406,7 @@ function AddressGrid({
                 onClick={() => onClick(pos)}
                 className={cls}
                 title={`position ${pos}${isDisc ? ` · disclosed (=${disclosedValues.get(pos)?.toString(16)})` : ""}`}
-                disabled={isDisc}
+                disabled={!clickable}
               >
                 <span>{ch}</span>
                 <span className="absolute -bottom-3 text-[8px] text-muted font-sans">{pos}</span>

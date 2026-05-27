@@ -32,6 +32,8 @@ function gameInfo(): GameInfo {
     active_player_count: active,
     game_ended: s.game.ended,
     winner: s.game.winnerPlayerId ?? "0x0",
+    threshold: s.game.threshold,
+    next_threshold_at: Math.floor(s.game.nextThresholdAtMs / 1000),
   };
 }
 
@@ -46,6 +48,7 @@ function leaderboardEntry(p: ReturnType<typeof mockStore.get>["players"][number]
     status: p.status,
     joined_at: Math.floor(p.joinedAtMs / 1000),
     revealed_address: p.revealedAddress ?? null,
+    last_update_ts: Math.floor(p.lastUpdateMs / 1000),
   };
 }
 
