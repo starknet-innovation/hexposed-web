@@ -1,18 +1,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import type { AnonymityDto, GameInfo, PlayerDto } from "../lib/api";
+import type { AnonymityDto, GameInfo, LeaderboardEntry, PlayerDto } from "../lib/api";
 import { addressNibbles, fmtNum } from "../lib/hex";
 import { liveScore, ratePerMin } from "../lib/score";
 import { mockStore } from "../mock/store";
 
 interface Props {
   game: GameInfo | null;
+  /** Full leaderboard — used to compute "me"'s rank at game-over. */
+  players: LeaderboardEntry[];
   me: { player_id: string; address: string };
   meState: PlayerDto | null;
   myAnonymity: AnonymityDto | null;
   nowSec: number;
-  /** Non-null in mock mode — the impersonated player's handle, used to drive the mock disclose action. */
-  myHandle: string | null;
+  /**
+   * Non-null in mock mode — the player_id to drive the mock disclose action.
+   * For impersonation this is the mock player's player_id; for the registered
+   * wallet user it's their derived address. In real-backend mode this is null
+   * (Disclose falls back to a TODO toast).
+   */
+  myPlayerId: string | null;
   onEditMe: () => void;
 }
 
@@ -25,7 +32,16 @@ type DiscloseState =
   | { kind: "idle" }
   | { kind: "pending"; positions: number[]; deadline: number };
 
-export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, onEditMe }: Props) {
+export function PlayerInfo({
+  game,
+  players,
+  me,
+  meState,
+  myAnonymity,
+  nowSec,
+  myPlayerId,
+  onEditMe,
+}: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<AnonymityDto | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -56,6 +72,25 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
   const k = game ? BigInt(game.k) : 0n;
   const count = meState?.disclosed_count ?? 0;
   const eliminated = meState?.status === "eliminated";
+  const gameEnded = game?.game_ended === true;
+
+  // Final standings, computed only when the game has ended. Sort by polled
+  // live_score descending — ties broken with "still active" ahead of
+  // "eliminated" so the survivor reliably lands at #1 even if an eliminated
+  // player happens to have an equal frozen score.
+  const finalRank = useMemo(() => {
+    if (!gameEnded || players.length === 0) return null;
+    const ranked = [...players].sort((a, b) => {
+      const av = BigInt(a.live_score);
+      const bv = BigInt(b.live_score);
+      if (av !== bv) return av < bv ? 1 : -1;
+      if (a.status !== b.status) return a.status === "active" ? -1 : 1;
+      return 0;
+    });
+    const idx = ranked.findIndex((p) => p.player_id === me.player_id);
+    if (idx < 0) return null;
+    return { rank: idx + 1, total: ranked.length };
+  }, [gameEnded, players, me.player_id]);
 
   const score = meState
     ? liveScore(
@@ -103,7 +138,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
   const onDisclose = () => {
     if (discloseState.kind === "pending") return;
     const positions = [...selected];
-    if (!myHandle) {
+    if (!myPlayerId) {
       // Real mode: no wallet/signing wired yet — keep the TODO toast. The
       // pacing slowdown only applies to the mock since the real flow's wait
       // will come from /v1/prove + on-chain confirmation.
@@ -114,14 +149,14 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
       return;
     }
     // Mock mode: pretend it takes 10–12 s (matches Hunt's Identifying pacing).
-    // Capture the impersonated handle now so an admin-bar switch mid-wait
-    // doesn't write the disclosure to the new player.
-    const handle = myHandle;
+    // Capture the current playerId now so an admin-bar impersonation switch
+    // (or a wallet identity change) mid-wait can't redirect the write.
+    const targetPlayerId = myPlayerId;
     const ms = 10000 + Math.floor(Math.random() * 2000);
     const deadline = Date.now() + ms;
     setDiscloseState({ kind: "pending", positions, deadline });
     setTimeout(() => {
-      mockStore.disclose(handle, positions);
+      mockStore.disclose(targetPlayerId, positions);
       setSelected(new Set());
       setPreview(null);
       setDiscloseState({ kind: "idle" });
@@ -156,7 +191,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
         disclosedValues={disclosedValues}
         selected={selected}
         onClick={togglePosition}
-        interactive={!eliminated && !disclosing}
+        interactive={!eliminated && !disclosing && !gameEnded}
       />
 
       <div className="mt-6 flex items-end gap-8">
@@ -172,7 +207,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
           </div>
         </div>
 
-        {!eliminated && selected.size > 0 && (
+        {!eliminated && !gameEnded && selected.size > 0 && (
           <div className="border-l border-edge pl-8">
             <div className="text-muted text-xs uppercase tracking-widest">If disclosed</div>
             <div className="text-2xl font-mono text-success tabular-nums leading-tight">
@@ -195,15 +230,22 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
         />
       )}
 
-      {eliminated ? (
+      {gameEnded && finalRank ? (
+        <GameOverMessage rank={finalRank.rank} total={finalRank.total} />
+      ) : eliminated ? (
         <div className="mt-6 text-danger text-lg">
           You've been sniped! Your total points are{" "}
           <span className="text-ink not-italic tabular-nums font-mono">{fmtNum(score)}</span>.
         </div>
-      ) : (
+      ) : count === 0 ? (
+        // No disclosures yet — the "you were / you disclosed / you are now"
+        // shape would collapse (same number twice with a "0 digits" middle
+        // line). Show the simpler single-line variant until the first disclose.
         <div className="mt-6 text-ink italic">
           You are one in{" "}
-          <span className="text-accent not-italic tabular-nums">{currentSet ?? "—"}</span>
+          <span className="text-accent not-italic tabular-nums">
+            {game?.roster_size !== undefined ? fmtNum(game.roster_size) : currentSet ?? "—"}
+          </span>
           {selected.size > 0 && (
             <>
               {". "}You'd be one in{" "}
@@ -213,6 +255,33 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
             </>
           )}
           .
+        </div>
+      ) : (
+        <div className="mt-6 text-ink italic space-y-0.5">
+          <div>
+            You were one in{" "}
+            <span className="text-muted not-italic tabular-nums">
+              {game?.roster_size !== undefined ? fmtNum(game.roster_size) : "—"}
+            </span>
+            .
+          </div>
+          <div>
+            You disclosed{" "}
+            <span className="not-italic tabular-nums">{count}</span> digit{count === 1 ? "" : "s"}.
+          </div>
+          <div>
+            You are now one in{" "}
+            <span className="text-accent not-italic tabular-nums">{currentSet ?? "—"}</span>
+            {selected.size > 0 && (
+              <>
+                {". "}You'd be one in{" "}
+                <span className="text-success not-italic tabular-nums">
+                  {previewing ? "…" : previewSet ?? "—"}
+                </span>
+              </>
+            )}
+            .
+          </div>
         </div>
       )}
 
@@ -224,7 +293,7 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
         />
       )}
 
-      {!eliminated && !disclosing && selected.size > 0 && (
+      {!eliminated && !disclosing && !gameEnded && selected.size > 0 && (
         <div className="mt-6">
           <button
             onClick={onDisclose}
@@ -245,6 +314,28 @@ export function PlayerInfo({ game, me, meState, myAnonymity, nowSec, myHandle, o
       )}
     </section>
   );
+}
+
+function GameOverMessage({ rank, total }: { rank: number; total: number }) {
+  const congrats = congratsFor(rank, total);
+  return (
+    <div className="mt-6 space-y-1">
+      <div className="text-ink text-lg">
+        Game finished. You finished{" "}
+        <span className="text-accent font-mono tabular-nums">#{rank}</span>.
+      </div>
+      <div className="text-muted text-sm italic">{congrats}</div>
+    </div>
+  );
+}
+
+/** Short rank-flavoured one-liner. Picks the tightest matching bucket. */
+function congratsFor(rank: number, total: number): string {
+  if (rank === 1) return "🏆 Champion. You took the crown.";
+  if (rank === 2) return "So close — second place.";
+  if (rank === 3) return "Bronze. Solid run.";
+  if (rank === total) return "Better luck next time.";
+  return "Solid showing.";
 }
 
 function Disclosing({

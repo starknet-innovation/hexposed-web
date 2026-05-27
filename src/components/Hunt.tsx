@@ -14,10 +14,10 @@ export interface TargetStats {
 }
 
 /**
- * Cap on rendered candidate rows. With a 250 000-address starting roster, an
- * undisclosed target has ~250 000 candidates — rendering them all is millions
- * of DOM nodes (each row is one span per nibble). Cap at this and show
- * "+ N more" until the target's disclosures narrow the field.
+ * Cap on rendered candidate rows. With a 1 000 000-address starting roster,
+ * an undisclosed target has ~1 M candidates — rendering them all is tens of
+ * millions of DOM nodes (each row is one span per nibble). Cap at this and
+ * show "+ N more" until the target's disclosures narrow the field.
  */
 const MAX_RENDERED_CANDIDATES = 200;
 
@@ -30,6 +30,12 @@ interface Props {
   meAddress: string;
   /** Leaderboard-derived stats for the target row (null until first poll). */
   targetStats: TargetStats | null;
+  /**
+   * Preview mode: target stats + candidate cloud render, but candidates aren't
+   * clickable and a banner prompts the visitor to connect a wallet first.
+   * Used by "/" when no wallet is connected.
+   */
+  readOnly?: boolean;
 }
 
 type HuntState =
@@ -38,7 +44,7 @@ type HuntState =
   | { kind: "miss"; address: string }
   | { kind: "hit"; address: string };
 
-export function Hunt({ targetId, anonymity, meAddress, targetStats }: Props) {
+export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -49,6 +55,7 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats }: Props) {
   const candidates = anonymity?.candidates ?? [];
 
   const onPick = (address: string) => {
+    if (readOnly) return; // identification requires a connected wallet
     if (state.kind === "identifying") return;
     // 10–12s variable to match the spec's pacing.
     const ms = 10000 + Math.floor(Math.random() * 2000);
@@ -127,6 +134,12 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats }: Props) {
         </div>
       </header>
 
+      {readOnly && (
+        <div className="mb-3 px-3 py-2 bg-accent/10 border border-accent/30 rounded text-accent text-xs uppercase tracking-widest text-center">
+          Connect a wallet to identify candidates
+        </div>
+      )}
+
       {state.kind === "identifying" && (
         <Identifying address={state.address} deadline={state.deadline} />
       )}
@@ -142,6 +155,7 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats }: Props) {
           candidates={candidates}
           disclosures={anonymity?.disclosures ?? []}
           onPick={onPick}
+          readOnly={readOnly}
         />
       )}
     </section>
@@ -152,10 +166,12 @@ function Cloud({
   candidates,
   disclosures,
   onPick,
+  readOnly,
 }: {
   candidates: string[];
   disclosures: [number, number][];
   onPick: (a: string) => void;
+  readOnly: boolean;
 }) {
   const disclosedPositions = useMemo(
     () => new Set(disclosures.map(([p]) => p)),
@@ -182,6 +198,7 @@ function Cloud({
           address={addr}
           disclosedPositions={disclosedPositions}
           onClick={() => onPick(addr)}
+          readOnly={readOnly}
         />
       ))}
       {hidden > 0 && (
@@ -198,17 +215,25 @@ function AddressLine({
   address,
   disclosedPositions,
   onClick,
+  readOnly,
 }: {
   address: string;
   disclosedPositions: Set<number>;
   onClick: () => void;
+  readOnly: boolean;
 }) {
   const nibs = addressNibbles(address);
   return (
     <button
       type="button"
       onClick={onClick}
-      className="font-mono text-[11px] leading-tight px-2 py-0.5 text-ink/80 hover:bg-accent/10 hover:text-ink rounded text-left whitespace-nowrap"
+      disabled={readOnly}
+      className={
+        "font-mono text-[11px] leading-tight px-2 py-0.5 rounded text-left whitespace-nowrap " +
+        (readOnly
+          ? "text-ink/60 cursor-not-allowed"
+          : "text-ink/80 hover:bg-accent/10 hover:text-ink")
+      }
       title={address}
     >
       <span className="text-muted">0x</span>

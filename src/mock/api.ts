@@ -15,6 +15,7 @@ import {
   MOCK_K,
   THRESHOLD_GROWTH_PER_EPOCH,
   bitmapNumber,
+  currentRosterSize,
   disclosedCount,
   filterRoster,
   liveScore,
@@ -34,6 +35,9 @@ function gameInfo(): GameInfo {
     winner: s.game.winnerPlayerId ?? "0x0",
     threshold: s.game.threshold,
     next_threshold_at: Math.floor(s.game.nextThresholdAtMs / 1000),
+    roster_size: currentRosterSize(),
+    round_ends_at: Math.floor(s.game.roundEndsAtMs / 1000),
+    round_number: s.game.roundNumber,
   };
 }
 

@@ -31,6 +31,20 @@ export interface GameInfo {
   threshold?: number;
   /** Wall-clock unix seconds at which `threshold` next rises. Same optionality as above. */
   next_threshold_at?: number;
+  /**
+   * Total starting anonymity-set size (players + decoys in the mock). Drives
+   * the "You were one in X" copy in PlayerInfo. Optional — same reason as
+   * the threshold fields above.
+   */
+  roster_size?: number;
+  /**
+   * Wall-clock unix seconds at which the current round ends and a new one
+   * auto-starts. Same optionality story as the threshold fields. Drives the
+   * "round ends in X" countdown in SiteHeader.
+   */
+  round_ends_at?: number;
+  /** 1-based round counter; bumps every round restart. Same optionality story. */
+  round_number?: number;
 }
 
 export interface LeaderboardEntry {
