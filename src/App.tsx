@@ -268,7 +268,6 @@ function App() {
                   registeredRound={reg.data!.roundNumber}
                   derivedAddress={reg.data!.derivedAddress}
                   walletAddress={reg.data!.walletAddress}
-                  decoyCount={reg.data!.decoys.length}
                   secondsUntilStart={secsUntilNextRound}
                 />
               ) : showRegister ? (

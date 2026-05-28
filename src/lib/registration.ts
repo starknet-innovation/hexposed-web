@@ -7,9 +7,10 @@
 //   2. `deriveAddressFromSignature(sig)` SHA-256s the signature and masks to
 //      252 bits → that hash becomes the user's secret round identity (the
 //      thing other players must guess via disclosures).
-//   3. `generateSeededDecoys(addressHex, n)` uses the derived address to seed
-//      xoshiro256** and emits `n` deterministic 252-bit decoy felts. These
-//      pad the anonymity set for the registered round.
+//
+// The anonymity-set decoys are NOT minted per-user — the mock generates the
+// round's decoy pool at module load and shares it across all rounds; see
+// src/mock/store.ts.
 //
 // Determinism note: Starknet wallets sign with non-deterministic ECDSA, so
 // re-signing the same message produces a different (r, s) — and therefore a
@@ -109,63 +110,3 @@ export async function deriveAddressFromSignature(sig: string[]): Promise<string>
   return hex;
 }
 
-/**
- * Deterministically generate `count` decoy addresses, seeded by `seedHex`.
- * xoshiro256** for speed; four 64-bit pulls per decoy, masked to 252 bits.
- *
- * 50 000 decoys × 4 pulls × cheap BigInt ops runs ~150 ms in a modern browser.
- */
-export function generateSeededDecoys(seedHex: string, count: number): string[] {
-  const seed = BigInt(seedHex);
-  const rng = xoshiro256ss(seed);
-  const out: string[] = [];
-  const MASK_252 = (1n << 252n) - 1n;
-  for (let i = 0; i < count; i++) {
-    let v = rng();
-    v = (v << 64n) | rng();
-    v = (v << 64n) | rng();
-    v = (v << 64n) | rng();
-    v &= MASK_252;
-    out.push("0x" + v.toString(16).padStart(63, "0"));
-  }
-  return out;
-}
-
-// ── PRNG internals ────────────────────────────────────────────────────────────
-
-const MASK_64 = (1n << 64n) - 1n;
-
-function rotl(x: bigint, k: bigint): bigint {
-  return ((x << k) | (x >> (64n - k))) & MASK_64;
-}
-
-/** splitmix64 — used to expand a single seed into the 4 state words for xoshiro. */
-function splitmix64(seedIn: bigint): () => bigint {
-  let z = seedIn & MASK_64;
-  return () => {
-    z = (z + 0x9e3779b97f4a7c15n) & MASK_64;
-    z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & MASK_64;
-    z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & MASK_64;
-    return (z ^ (z >> 31n)) & MASK_64;
-  };
-}
-
-/** xoshiro256** PRNG. Fast, statistically excellent for non-cryptographic use. */
-function xoshiro256ss(seed: bigint): () => bigint {
-  const sm = splitmix64(seed);
-  let s0 = sm();
-  let s1 = sm();
-  let s2 = sm();
-  let s3 = sm();
-  return () => {
-    const result = (rotl((s1 * 5n) & MASK_64, 7n) * 9n) & MASK_64;
-    const t = (s1 << 17n) & MASK_64;
-    s2 ^= s0;
-    s3 ^= s1;
-    s1 ^= s2;
-    s0 ^= s3;
-    s2 ^= t;
-    s3 = rotl(s3, 45n);
-    return result;
-  };
-}

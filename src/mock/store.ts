@@ -106,49 +106,65 @@ const THRESHOLD_GROWTH_PER_EPOCH = 1;
 const ROUND_DURATION_SECONDS = 30 * 60;
 
 /**
- * Anonymity-set multiplier: total roster = DECOY_RATIO × |SEED_PLAYERS|. With
- * 5 seeded players that's 1 000 000 addresses, so an undisclosed player
- * starts as "one in 1 000 000" and each nibble disclosed narrows the
- * candidates by ~16× (so ~5 disclosures shrink the field to roughly four).
- *
- * Decoys are random 252-bit felts generated once at module load — same set
- * across `reset()` so the candidate cloud is stable between simulations. We
- * also keep a parallel `DECOY_NIBS` array of pre-parsed nibble integers so
- * `filterRoster` doesn't re-split/parse 1 M strings every poll. Initial
- * generation runs ~3–4 s on a modern laptop; memory footprint ~200 MB.
+ * Total anonymity-set size for every round, regardless of how many players
+ * registered. Each round's roster = `state.players.length` actual players +
+ * `(TOTAL_ROSTER - state.players.length)` fresh decoys, so the "you are
+ * one in X" feel is constant at 1 in 1 000 000.
  */
-const DECOY_RATIO = 200000;
-
-function genDecoyAddress(): string {
-  const arr = new Uint8Array(32);
-  crypto.getRandomValues(arr);
-  arr[0] &= 0x0f; // 252-bit felt: top nibble must be 0
-  let hex = "0x";
-  for (const b of arr) hex += b.toString(16).padStart(2, "0");
-  return hex;
-}
-
-const DECOY_ADDRESSES: string[] = (() => {
-  const n = SEED_PLAYERS.length * DECOY_RATIO - SEED_PLAYERS.length;
-  return Array.from({ length: n }, genDecoyAddress);
-})();
-
-/** Integer-nibble cache for each decoy address (parallel array to DECOY_ADDRESSES). */
-const DECOY_NIBS: Uint8Array[] = DECOY_ADDRESSES.map((addr) => {
-  const nibs = addressNibbles(addr);
-  const out = new Uint8Array(nibs.length);
-  for (let i = 0; i < nibs.length; i++) out[i] = parseInt(nibs[i], 16);
-  return out;
-});
+const TOTAL_ROSTER = 1_000_000;
 
 /**
- * Current anonymity-set size for the active round. Dynamic because the
- * wallet-registered player brings 50 k user-seeded decoys with them when
- * active — so the "You were one in X" copy is accurate whether or not
- * someone has registered.
+ * Decoy pool for the current round. Stored only in nibble form (each Uint8Array
+ * is 63 ints in [0, 15]) — the `0x…` hex string is built lazily by `nibsToHex`
+ * only for the (small) subset of decoys that survive `filterRoster`'s constraints.
+ * Skipping the hex serialisation per decoy cuts ~5 s of round-restart freeze
+ * down to ~600 ms on a 1 M pool.
+ */
+let DECOY_NIBS: Uint8Array[] = [];
+
+/** Sample one fresh 252-bit felt as a 63-nibble Uint8Array. */
+function genDecoyNibs(): Uint8Array {
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  // 252-bit felt: drop the top nibble of byte 0 (always 0). The remaining
+  // 63 nibbles map directly to positions 0..62 (MSB first).
+  const nibs = new Uint8Array(63);
+  nibs[0] = buf[0] & 0x0f;
+  for (let i = 1; i < 32; i++) {
+    nibs[2 * i - 1] = (buf[i] >> 4) & 0x0f;
+    nibs[2 * i] = buf[i] & 0x0f;
+  }
+  return nibs;
+}
+
+const HEX_CHARS = "0123456789abcdef";
+
+/** Inflate the nibble form to a `0x…` 252-bit hex address. */
+function nibsToHex(nibs: Uint8Array): string {
+  // Top nibble (bit 252..255) is always 0 for a valid 252-bit felt.
+  let s = "0x0";
+  for (let i = 0; i < nibs.length; i++) s += HEX_CHARS[nibs[i]];
+  return s;
+}
+
+/**
+ * Mint a fresh decoy pool sized to `count`. Called at module load, on every
+ * `restartRound`, and (rarely) on `setPendingRegistration` when a wallet
+ * signs into the already-active round.
+ */
+function regenerateDecoys(count: number) {
+  const out: Uint8Array[] = new Array(count);
+  for (let i = 0; i < count; i++) out[i] = genDecoyNibs();
+  DECOY_NIBS = out;
+}
+
+/**
+ * Round's anonymity-set size — fixed at TOTAL_ROSTER. We maintain the
+ * invariant `state.players.length + DECOY_NIBS.length === TOTAL_ROSTER` so
+ * this is just the constant.
  */
 export function currentRosterSize(): number {
-  return state.players.length + DECOY_ADDRESSES.length + userDecoyAddresses.length;
+  return TOTAL_ROSTER;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -222,30 +238,17 @@ interface MockState {
 /**
  * In-memory queue of "I'll join the round numbered `forRound`" — set by the
  * wallet-registration flow and consumed by `restartRound` (or activated
- * immediately when `forRound` equals the current round). Module-scope rather
- * than in MockState because the decoy array is large and we don't want it
- * traversed by React renders.
+ * immediately when `forRound` equals the current round). Just the user's
+ * round-secret identity; the round's anonymity set is the round's own
+ * `DECOY_NIBS` pool, regenerated at every restart.
  */
 interface PendingRegistration {
   walletAddress: string;
   derivedAddress: string;
   forRound: number;
-  /** 50 000 deterministic decoy addresses seeded by `derivedAddress`. */
-  decoys: string[];
 }
 
 let pendingRegistration: PendingRegistration | null = null;
-
-/** User-seeded decoy pool — only populated while a registered player is active in the current round. */
-let userDecoyAddresses: string[] = [];
-let userDecoyNibs: Uint8Array[] = [];
-
-function parseAddrNibs(addr: string): Uint8Array {
-  const nibs = addressNibbles(addr);
-  const out = new Uint8Array(nibs.length);
-  for (let i = 0; i < nibs.length; i++) out[i] = parseInt(nibs[i], 16);
-  return out;
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Store
@@ -304,6 +307,9 @@ function initialState(blank = false, roundNumber = 1): MockState {
 }
 
 let state: MockState = initialState();
+// Mint the first round's decoy pool synchronously at module load. ~600 ms on
+// a modern laptop for 1 M decoys; happens once before React mounts.
+regenerateDecoys(TOTAL_ROSTER - state.players.length);
 let version = 0;
 const listeners = new Set<Listener>();
 
@@ -356,9 +362,13 @@ function scheduleNextRoundRestart() {
 /**
  * Promote `pendingRegistration` into an active player slot. Called from
  * `setPendingRegistration` (when their round is already current) and from
- * `restartRound` (when the new round number matches `forRound`). Hydrates
- * `userDecoyAddresses` / `userDecoyNibs` so `filterRoster` includes the
- * user-seeded decoys in this round's anonymity set.
+ * `restartRound` (when the new round number matches `forRound`). The user
+ * contributes only their derived round-secret address; the anonymity-set
+ * decoys come from the round's regenerated `DECOY_NIBS` pool.
+ *
+ * Does NOT call `bump()` or regenerate decoys — callers handle both, since
+ * they typically do additional state changes (round init, decoy regen)
+ * before publishing a single coalesced update.
  */
 function activateRegisteredPlayer() {
   if (pendingRegistration === null) return;
@@ -366,8 +376,6 @@ function activateRegisteredPlayer() {
   // Skip if already activated this round.
   if (state.players.some((p) => p.playerId === reg.derivedAddress)) return;
   const now = Date.now();
-  userDecoyAddresses = reg.decoys;
-  userDecoyNibs = reg.decoys.map(parseAddrNibs);
   const newPlayer: PlayerState = {
     handle: "You",
     address: reg.derivedAddress,
@@ -379,7 +387,6 @@ function activateRegisteredPlayer() {
     status: "active",
   };
   state = { ...state, players: [...state.players, newPlayer] };
-  bump();
 }
 
 export const mockStore = {
@@ -402,8 +409,8 @@ export const mockStore = {
     state = initialState(true);
     // Clear any in-flight wallet registration — reset is a hard wipe.
     pendingRegistration = null;
-    userDecoyAddresses = [];
-    userDecoyNibs = [];
+    // Fresh decoy pool for the post-reset round, sized to TOTAL_ROSTER.
+    regenerateDecoys(TOTAL_ROSTER - state.players.length);
     bump();
     scheduleNextThresholdRise();
     scheduleNextRoundRestart();
@@ -413,51 +420,50 @@ export const mockStore = {
    * End the current round and immediately spawn a new one. Called by the
    * round timer when `roundEndsAtMs` is reached. Uses the non-blank spawn so
    * the new round feels alive from the first frame (seed disclosures applied,
-   * same as a fresh page load). Bumps the round counter, and activates any
-   * pending wallet registration whose `forRound` matches.
+   * same as a fresh page load). Bumps the round counter, activates any
+   * pending wallet registration whose `forRound` matches, and mints a fresh
+   * 1 M-sized decoy pool for the new round's anonymity set.
    */
   restartRound() {
     const nextRound = state.game.roundNumber + 1;
     state = initialState(false, nextRound);
-    // Clear the previous round's user decoys; they only apply while a
-    // registered player is active.
-    userDecoyAddresses = [];
-    userDecoyNibs = [];
     if (pendingRegistration !== null && pendingRegistration.forRound === nextRound) {
-      activateRegisteredPlayer(); // bumps internally
-    } else {
-      bump();
+      activateRegisteredPlayer();
     }
+    regenerateDecoys(TOTAL_ROSTER - state.players.length);
+    bump();
     scheduleNextThresholdRise();
     scheduleNextRoundRestart();
   },
 
   /**
    * Register a wallet user for an upcoming round. Stored module-scope until
-   * the round begins. If `forRound` is already the current round (e.g. a
-   * hook hydrated mid-round), activate immediately.
+   * the round begins. If `forRound` is already the current round (rare race
+   * — the round-restart timer fires between Register click and signature
+   * return), activate immediately and shrink the decoy pool by one so the
+   * `TOTAL_ROSTER` invariant holds.
    */
   setPendingRegistration(reg: PendingRegistration) {
     pendingRegistration = reg;
     if (reg.forRound === state.game.roundNumber) {
-      activateRegisteredPlayer(); // bumps internally
-    } else {
-      bump();
+      activateRegisteredPlayer();
+      regenerateDecoys(TOTAL_ROSTER - state.players.length);
     }
+    bump();
   },
 
   /** Forget any pending wallet registration and remove the active player slot if present. */
   clearPendingRegistration() {
     const stalePlayerId = pendingRegistration?.derivedAddress;
     pendingRegistration = null;
-    state = {
-      ...state,
-      players: stalePlayerId
-        ? state.players.filter((p) => p.playerId !== stalePlayerId)
-        : state.players,
-    };
-    userDecoyAddresses = [];
-    userDecoyNibs = [];
+    if (stalePlayerId !== undefined) {
+      state = {
+        ...state,
+        players: state.players.filter((p) => p.playerId !== stalePlayerId),
+      };
+      // Player went away → grow the decoy pool by one to keep TOTAL_ROSTER.
+      regenerateDecoys(TOTAL_ROSTER - state.players.length);
+    }
     bump();
   },
 
@@ -620,10 +626,9 @@ export function liveScore(p: PlayerState, nowMs: number): bigint {
 
 /**
  * All addresses in the roster matching every (pos, val) in `pairs`. Hot path
- * with the 5 000× decoy pool: uses the precomputed `DECOY_NIBS` cache and a
- * manual loop with early-exit so we skip the per-address `addressNibbles`
- * split + `parseInt` on every poll. When a registered player is active, the
- * user-seeded `userDecoyNibs` pool is also scanned.
+ * with a 1 M-decoy pool: nibble compare with early-exit, then `nibsToHex`
+ * only for the (tiny) subset of decoys that pass — so we never materialise
+ * a million hex strings.
  */
 export function filterRoster(pairs: [number, number][]): string[] {
   const out: string[] = [];
@@ -638,7 +643,7 @@ export function filterRoster(pairs: [number, number][]): string[] {
     }
     if (ok) out.push(p.address);
   }
-  for (let i = 0; i < DECOY_ADDRESSES.length; i++) {
+  for (let i = 0; i < DECOY_NIBS.length; i++) {
     const arr = DECOY_NIBS[i];
     let ok = true;
     for (const [pos, val] of pairs) {
@@ -647,18 +652,7 @@ export function filterRoster(pairs: [number, number][]): string[] {
         break;
       }
     }
-    if (ok) out.push(DECOY_ADDRESSES[i]);
-  }
-  for (let i = 0; i < userDecoyAddresses.length; i++) {
-    const arr = userDecoyNibs[i];
-    let ok = true;
-    for (const [pos, val] of pairs) {
-      if (arr[pos] !== val) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) out.push(userDecoyAddresses[i]);
+    if (ok) out.push(nibsToHex(arr));
   }
   return out;
 }

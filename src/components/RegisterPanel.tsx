@@ -45,14 +45,10 @@ export function RegisterPanel({ currentRound, nextRound, onRegister, signing, er
             </li>
             <li>The signature is hashed into your secret round identity (a 252-bit felt).</li>
             <li>
-              That identity is also used as an RNG seed to mint{" "}
-              <span className="text-ink font-mono tabular-nums">50 000</span> decoy addresses for
-              your anonymity set.
-            </li>
-            <li>
               When round{" "}
               <span className="text-ink font-mono tabular-nums">{nextRound}</span> starts you'll be
-              dropped in as a player; other people have to identify you by your disclosures.
+              dropped in as a player. The round's anonymity-set decoys are minted at round start,
+              and other people have to identify you by your disclosures.
             </li>
           </ol>
         </section>

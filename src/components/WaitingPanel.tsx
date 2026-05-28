@@ -2,7 +2,7 @@
 // registered round to start. Same shell as Landing / RegisterPanel for
 // visual continuity.
 
-import { abbrev, fmtNum } from "../lib/hex";
+import { abbrev } from "../lib/hex";
 
 interface Props {
   /** Round they're registered for. */
@@ -11,8 +11,6 @@ interface Props {
   derivedAddress: string;
   /** Underlying wallet address that signed the registration. */
   walletAddress: string;
-  /** Decoy count — for displaying "50 000 decoys minted". */
-  decoyCount: number;
   /** Seconds until the registered round starts. `null` if unknown. */
   secondsUntilStart: number | null;
 }
@@ -21,7 +19,6 @@ export function WaitingPanel({
   registeredRound,
   derivedAddress,
   walletAddress,
-  decoyCount,
   secondsUntilStart,
 }: Props) {
   return (
@@ -55,10 +52,6 @@ export function WaitingPanel({
               <dd className="text-ink font-mono text-xs" title={derivedAddress}>
                 {abbrev(derivedAddress)}
               </dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-4">
-              <dt className="text-muted text-xs uppercase tracking-widest">Decoys minted</dt>
-              <dd className="text-ink font-mono tabular-nums">{fmtNum(decoyCount)}</dd>
             </div>
           </dl>
           <p className="text-muted text-xs italic mt-2">
