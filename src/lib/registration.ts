@@ -78,7 +78,11 @@ export async function signRegistration(
 ): Promise<string[]> {
   let chainId: string;
   try {
-    chainId = await account.getChainId();
+    // starknet.js `WalletAccount` exposes getChainId at runtime but the
+    // current types don't declare it; the throw branch covers wallets that
+    // legitimately don't implement it.
+    const a = account as unknown as { getChainId: () => Promise<string> };
+    chainId = await a.getChainId();
   } catch {
     chainId = constants.StarknetChainId.SN_MAIN;
   }

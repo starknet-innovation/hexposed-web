@@ -51,7 +51,7 @@ function leaderboardEntry(p: ReturnType<typeof mockStore.get>["players"][number]
     disclosed_count: disclosedCount(p),
     status: p.status,
     joined_at: Math.floor(p.joinedAtMs / 1000),
-    revealed_address: p.revealedAddress ?? null,
+    revealed_secret: p.revealedAddress ?? null,
     last_update_ts: Math.floor(p.lastUpdateMs / 1000),
   };
 }

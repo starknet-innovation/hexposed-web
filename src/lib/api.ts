@@ -45,6 +45,12 @@ export interface GameInfo {
   round_ends_at?: number;
   /** 1-based round counter; bumps every round restart. Same optionality story. */
   round_number?: number;
+  /**
+   * V0: address of this round's `HexposedPoints` (soulbound ERC20). Optional
+   * because the legacy mock GameInfo doesn't include it; the V0 backend always
+   * sets it from the contract's `game_info().points`.
+   */
+  points?: string;
 }
 
 export interface LeaderboardEntry {
@@ -55,7 +61,16 @@ export interface LeaderboardEntry {
   disclosed_count: number;
   status: string;          // "active" | "eliminated" | "unregistered"
   joined_at: number;
-  revealed_address: string | null;
+  /**
+   * V0: wallet bound to this player_id at join (the public points-recipient).
+   * `null` if the indexer hasn't seen the corresponding `PlayerJoined` yet.
+   */
+  owner?: string | null;
+  /**
+   * V0: the disclosed secret, set once the player has been publicly
+   * identified (was `revealed_address` in the pre-V0 shape).
+   */
+  revealed_secret?: string | null;
   /**
    * Last flush timestamp (unix seconds). Optional because the real backend's
    * /v1/leaderboard payload doesn't (yet) include it; the in-browser mock
@@ -80,6 +95,8 @@ export interface PlayerDto {
   live_score: string;
   last_update_ts: number;
   status: string;
+  /** V0: wallet bound at join. `0x0` before join. */
+  owner?: string;
 }
 
 export interface AnonymityDto {
@@ -140,9 +157,13 @@ export interface Me {
 }
 
 const ME_KEY = "hexposed.me";
+// V0: `address` is conceptually the player's 252-bit secret — the value
+// hunters disclose nibbles of (was a Starknet address in the pre-V0 contract).
+// Pre-filled to the only player on the live mainnet V0 round 1, who has
+// already self-eliminated; the demo lands on the post-elimination state.
 export const defaultMe: Me = {
-  player_id: "0x33a24dcf961aede91d2b997da2d2d0958ee9c5c3ae1789d93ee4b31949c185a",
-  address: "0x079fef4e552568e93fdc88e31d349e4219d7568aafd9495df76dec2c70d6044a",
+  player_id: "0x02b3c1695fcb32dbb77e3af0269291e795a94da5db208dd6955c6955361d2c75",
+  address: "0x012345678901234567890123456789012345678901234567890123456789012",
 };
 
 export function loadMe(): Me {
