@@ -130,6 +130,14 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return r.json();
 }
 
+/**
+ * V0: response from `POST /v1/join` — the relayer-signed prove+submit cycle.
+ */
+export interface JoinResponse {
+  player_id: string;
+  tx_hash: string;
+}
+
 const realApi = {
   game: () => get<GameInfo>("/v1/game"),
   player: (id: string) => get<PlayerDto>(`/v1/player/${id}`),
@@ -138,6 +146,17 @@ const realApi = {
   anonymityPreview: (player_id: string, extra: [number, number][]) =>
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra }),
   roster: () => get<RosterDto>("/v1/roster"),
+  /**
+   * V0: relayer-signed `prove_join → join` for `secret`. Returns the derived
+   * player_id and the gateway-accepted tx hash; the FE polls `/v1/leaderboard`
+   * to see the indexer pick up the resulting `PlayerJoined`.
+   *
+   * Trade-off: the on-chain `player_owner` becomes the backend's relayer
+   * wallet, not the connected user's wallet. See the README for the V0-proper
+   * outside-execution model that would preserve user-side wallet binding.
+   */
+  joinOnChain: (secret: string) =>
+    postJson<JoinResponse>("/v1/join", { secret }),
 };
 
 // Toggle: real backend (when VITE_USE_REAL_BACKEND=1) vs in-browser mock.

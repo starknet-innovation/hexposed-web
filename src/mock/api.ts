@@ -129,4 +129,10 @@ export const mockApi = {
     const addrs = players.map((p) => p.address);
     return { published: true, size: addrs.length, addresses: addrs };
   },
+
+  // Mock has no chain — return a fake tx hash so the FE flow proceeds.
+  // In real mode this hits `POST /v1/join` against the backend.
+  async joinOnChain(secret: string): Promise<{ player_id: string; tx_hash: string }> {
+    return { player_id: secret, tx_hash: "0xmock" };
+  },
 };

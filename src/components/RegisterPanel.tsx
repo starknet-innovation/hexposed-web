@@ -5,17 +5,22 @@
 interface Props {
   /** The round that is currently in progress (the one they can't join). */
   currentRound: number;
-  /** The round they'd be registering for (currentRound + 1). */
+  /** The round they'd be registering for. In V0 this equals `currentRound`
+   * because rounds don't auto-rotate (the FE registers for the current
+   * round and the user lands on-chain immediately via /v1/join). */
   nextRound: number;
   /** Click handler for the Register button — signs the registration message. */
   onRegister: () => void;
-  /** Disables the button while a signing operation is in flight. */
+  /** Disables the button while a signing OR on-chain join is in flight. */
   signing: boolean;
+  /** True between the SNIP-12 sign succeeding and the relayer's /v1/join
+   * returning a tx hash. Shifts button copy to "joining on-chain…". */
+  joining?: boolean;
   /** Last sign attempt's error message, if any. */
   error: string | null;
 }
 
-export function RegisterPanel({ currentRound, nextRound, onRegister, signing, error }: Props) {
+export function RegisterPanel({ currentRound, nextRound, onRegister, signing, joining, error }: Props) {
   return (
     <main className="h-full overflow-auto px-6 py-12 flex justify-center">
       <div className="w-full max-w-2xl space-y-8">
@@ -59,7 +64,11 @@ export function RegisterPanel({ currentRound, nextRound, onRegister, signing, er
             disabled={signing}
             className="px-8 py-3 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded font-medium uppercase tracking-widest text-base disabled:opacity-50"
           >
-            {signing ? "signing…" : `Register for round ${nextRound}`}
+            {joining
+              ? "joining on-chain…"
+              : signing
+                ? "signing…"
+                : `Register for round ${nextRound}`}
           </button>
           {error && (
             <p className="text-danger text-xs font-mono">Sign failed: {error}</p>

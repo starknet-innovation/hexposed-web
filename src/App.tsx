@@ -144,7 +144,12 @@ function App() {
 
   const onRegisterClick = () => {
     if (!wallet.account || !wallet.address || currentRound === undefined) return;
-    void reg.register(wallet.account, wallet.address, currentRound + 1);
+    // V0: rounds don't auto-rotate (the factory owner spawns each), so
+    // "register for the next round" never actually fires unless the owner
+    // manually starts one. We register for the *current* round instead —
+    // when its join window is open the user lands on-chain immediately via
+    // the backend's `POST /v1/join` shortcut.
+    void reg.register(wallet.account, wallet.address, currentRound);
   };
 
   // Stats for the player being hunted — disclosed-digit count, points/min, and
@@ -269,13 +274,16 @@ function App() {
                   derivedAddress={reg.data!.derivedAddress}
                   walletAddress={reg.data!.walletAddress}
                   secondsUntilStart={secsUntilNextRound}
+                  activePlayerCount={game?.active_player_count}
+                  joinTxHash={reg.data!.joinTxHash}
                 />
               ) : showRegister ? (
                 <RegisterPanel
                   currentRound={currentRound ?? 0}
-                  nextRound={(currentRound ?? 0) + 1}
+                  nextRound={currentRound ?? 0}
                   onRegister={onRegisterClick}
-                  signing={reg.status === "signing"}
+                  signing={reg.status === "signing" || reg.status === "joining"}
+                  joining={reg.status === "joining"}
                   error={reg.error}
                 />
               ) : null}

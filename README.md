@@ -74,18 +74,47 @@ OPERATOR_TOKEN=devtoken BIND_ADDR=127.0.0.1:8080 cargo run
   players freeze. See `src/mock/`.
 
 **Real-backend mode (`VITE_USE_REAL_BACKEND=1`):** reads are wired live against
-the mainnet V0 round 1 game contract via the backend (`/v1/leaderboard`,
+the mainnet V0 round (currently round 2) via the backend (`/v1/leaderboard`,
 `/v1/player/:id`, plus the legacy `/v1/anonymity/:id` /
 `/v1/anonymity/preview` — these survive the V0 transition but the on-chain
 `PlayerJoined.owner` is now the canonical wallet ↔ player_id map). Sortable
 leaderboard, real-time client-side score ticking, disclosure preview all work.
-- `Disclose` shows the would-be payload but doesn't sign — needs the
-  SNIP-12 → secret → RemoteProver pipeline wired through the backend's
-  `POST /v1/prove` and `POST /v1/submit`. The mock store already implements
-  the FE-side of this flow; only the backend round-trip is missing.
-- `Snipe them` is the V0 `identify_player(claimed_secret, target_player_id)`
-  call — a plain invoke with no proof. Can go through `get-starknet`
-  (Argent/Braavos) once wallet is wired.
+
+**Registration → on-chain join.** Clicking *Register* in real-backend mode:
+
+1. Wallet signs the SNIP-12 typed message ("I register for this round") —
+   off-chain only, no Starknet tx.
+2. FE derives `secret = mask252(SHA-256(signature))` and
+   `player_id = poseidon(secret)`.
+3. FE POSTs `{secret}` to the backend's `POST /v1/join`. The backend uses its
+   **relayer creds** to sign Tx A (prove), POSTs to the SNIP-36 prover, then
+   signs Tx B (join) and submits to the gateway. Returns
+   `{player_id, tx_hash}`.
+4. FE flips to the `WaitingPanel` with the tx hash; the indexer picks up
+   `PlayerJoined` on the next poll and the new player appears on the
+   leaderboard.
+
+**V0 caveat: relayer becomes `player_owner`.** The contract sets
+`player_owner = get_caller_address()` at join. Because the backend's `/v1/join`
+signs Tx B with the relayer's key, **the relayer wallet is recorded as the
+on-chain points-recipient — not the connected user's wallet.** Fine for the
+single-operator demo where user == relayer; wrong for any multi-tenant
+deployment.
+
+**The V0-proper path (not wired):** the user's wallet signs a SNIP-9
+OutsideExecution payload wrapping the `join(player_id)` call (plus the
+proof_facts somehow attached to the inner call). The relayer broadcasts;
+inside the wallet's `__execute_from_outside_v3`, the inner call to
+`join` sees `get_caller_address() == user_wallet`. Wiring this needs:
+- SNIP-9 typed-data construction in the FE
+- A new backend endpoint that accepts the OutsideExecution + proof and
+  builds Tx B around it
+- Wallet support for SNIP-9 with attached proof_facts (the existing
+  `/v1/submit` only uses the SDK's `SelfPaySubmitter` which signs Tx B
+  with the relayer key directly — that path stays useful for demo).
+
+- `Disclose` and `Snipe them` (identify_player) are not yet wired through
+  the backend; they show the payload but don't submit.
 
 ## Build
 

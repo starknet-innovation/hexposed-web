@@ -13,6 +13,10 @@ interface Props {
   walletAddress: string;
   /** Seconds until the registered round starts. `null` if unknown. */
   secondsUntilStart: number | null;
+  /** V0: how many wallets have joined this round on-chain so far. */
+  activePlayerCount?: number;
+  /** V0: gateway-accepted tx hash for the on-chain join, when available. */
+  joinTxHash?: string;
 }
 
 export function WaitingPanel({
@@ -20,6 +24,8 @@ export function WaitingPanel({
   derivedAddress,
   walletAddress,
   secondsUntilStart,
+  activePlayerCount,
+  joinTxHash,
 }: Props) {
   return (
     <main className="h-full overflow-auto px-6 py-12 flex justify-center">
@@ -59,6 +65,30 @@ export function WaitingPanel({
             It was derived deterministically from the signature your wallet just produced.
           </p>
         </section>
+
+        {(activePlayerCount !== undefined || joinTxHash) && (
+          <section className="bg-panel border border-edge rounded p-6 space-y-3">
+            <h2 className="text-ink text-sm uppercase tracking-widest">On-chain status</h2>
+            <dl className="text-sm space-y-2">
+              {activePlayerCount !== undefined && (
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="text-muted text-xs uppercase tracking-widest">
+                    Players already joined this round
+                  </dt>
+                  <dd className="text-ink font-mono tabular-nums">{activePlayerCount}</dd>
+                </div>
+              )}
+              {joinTxHash && joinTxHash !== "0xmock" && (
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="text-muted text-xs uppercase tracking-widest">Your join tx</dt>
+                  <dd className="text-ink font-mono text-xs truncate max-w-xs" title={joinTxHash}>
+                    {joinTxHash.slice(0, 10)}…{joinTxHash.slice(-6)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
       </div>
     </main>
   );

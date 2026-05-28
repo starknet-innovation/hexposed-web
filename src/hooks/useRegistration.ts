@@ -14,6 +14,7 @@
 
 import { useCallback, useState } from "react";
 import type { WalletAccount } from "starknet";
+import { api } from "../lib/api";
 import { deriveAddressFromSignature, signRegistration } from "../lib/registration";
 import { mockStore } from "../mock/store";
 
@@ -22,9 +23,11 @@ interface ReadyRegistration {
   derivedAddress: string;
   /** Round this signature registers the user for. */
   roundNumber: number;
+  /** V0: gateway-accepted tx hash for the on-chain `join` (or `"0xmock"` in mock mode). */
+  joinTxHash?: string;
 }
 
-type Status = "idle" | "signing" | "ready";
+type Status = "idle" | "signing" | "joining" | "ready";
 
 interface State {
   status: Status;
@@ -43,17 +46,28 @@ export function useRegistration() {
     async (account: WalletAccount, walletAddress: string, roundNumber: number) => {
       setState({ status: "signing", data: null, error: null });
       try {
+        // (1) Wallet signs the SNIP-12 typed message — off-chain, no broadcast.
         const sig = await signRegistration(account, walletAddress, roundNumber);
         const derivedAddress = await deriveAddressFromSignature(sig);
-        const data: ReadyRegistration = { walletAddress, derivedAddress, roundNumber };
-        // Hand the registration to the mock store. If `roundNumber` is the
-        // current round, the store activates immediately; otherwise it queues
-        // until the round timer fires.
+        // The mock store still gets the pending registration so mock mode's
+        // simulation can pick the player up at the round timer. In real mode
+        // this write is harmless dead-weight.
         mockStore.setPendingRegistration({
           walletAddress,
           derivedAddress,
           forRound: roundNumber,
         });
+        // (2) Submit the on-chain join via the backend's V0 shortcut
+        // (`POST /v1/join`). The backend uses its relayer creds to sign Tx A
+        // (prove) + Tx B (join). In mock mode this resolves to a fake tx hash.
+        setState({ status: "joining", data: null, error: null });
+        const join = await api.joinOnChain(derivedAddress);
+        const data: ReadyRegistration = {
+          walletAddress,
+          derivedAddress,
+          roundNumber,
+          joinTxHash: join.tx_hash,
+        };
         setState({ status: "ready", data, error: null });
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
