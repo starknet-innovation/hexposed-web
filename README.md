@@ -43,7 +43,7 @@ VITE_USE_REAL_BACKEND=1 npm run dev
 # In one shell — backend on :8080
 cd ../hexposed-backend
 HEXPOSED_CONTRACT=0x02093ce1…0b1e5 \
-STARKNET_RPC_URL=https://api.cartridge.gg/x/starknet/mainnet \
+STARKNET_RPC_URL=<your mainnet RPC, e.g. https://starknet-mainnet.g.alchemy.com/...> \
 STARKSCAN_API_KEY=mzk_live_… STARKSCAN_BASE_URL=…/api/v1 STARKSCAN_CHAIN=SN_MAIN \
 INDEXER_START_BLOCK=10049267 \
 PROVER_BASE_URL=http://localhost:9 PROVER_API_KEY=unused \
