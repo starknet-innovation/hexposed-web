@@ -156,6 +156,10 @@ export interface FactoryRound {
   game: string;
   points: string;
   started_at: number;
+  /** V0: `true` once `close_round` or `claim_win` has run on the round's game.
+   * Set by the backend's factory poller from a `game_info().game_ended` read.
+   * Optional because older backends don't populate it. */
+  game_ended?: boolean;
 }
 
 const realApi = {

@@ -10,6 +10,7 @@
 //     an operator, so the user gets immediate feedback instead of a revert.
 
 import { useCallback, useState } from "react";
+import { Link } from "react-router-dom";
 import type { WalletAccount } from "starknet";
 import { usePolling } from "../hooks/usePolling";
 import { useWallet } from "../hooks/useWallet";
@@ -72,8 +73,18 @@ export function OperatorConsole() {
   const writesEnabled = isOperator && wallet.account !== null;
 
   return (
-    <main className="h-full overflow-auto px-6 py-10 flex justify-center">
-      <div className="w-full max-w-3xl space-y-8">
+    <>
+      <div className="bg-panel border-b border-edge px-4 py-2 flex items-center text-sm">
+        <Link
+          to="/"
+          className="text-ink font-semibold tracking-widest uppercase hover:text-accent transition-colors"
+          title="Back to game"
+        >
+          Hexposed
+        </Link>
+      </div>
+      <main className="h-full overflow-auto px-6 py-10 flex justify-center">
+        <div className="w-full max-w-3xl space-y-8">
         <Header
           info={info}
           infoErr={infoErr}
@@ -91,15 +102,20 @@ export function OperatorConsole() {
           account={wallet.account}
         />
 
-        <RoundList info={info} />
+        <RoundList
+          info={info}
+          writesEnabled={writesEnabled}
+          account={wallet.account}
+        />
 
         <StartRoundForm
           info={info}
           writesEnabled={writesEnabled}
           account={wallet.account}
         />
-      </div>
-    </main>
+        </div>
+      </main>
+    </>
   );
 }
 
@@ -366,29 +382,121 @@ function OperatorSet({ info, connectedWallet, writesEnabled, account }: Operator
 
 // ── Round list ──────────────────────────────────────────────────────────────
 
-function RoundList({ info }: { info: FactoryInfo | null }) {
+interface RoundListProps {
+  info: FactoryInfo | null;
+  writesEnabled: boolean;
+  account: WalletAccount | null;
+}
+
+function RoundList({ info, writesEnabled, account }: RoundListProps) {
+  const [closeStates, setCloseStates] = useState<Record<number, InvokeState>>({});
+
+  const onClose = useCallback(
+    async (round: number, gameAddr: string) => {
+      if (!account) return;
+      if (
+        !window.confirm(
+          `Close round ${round}?\n\nThis flushes pending scores on every active player to the ERC20, then sets game_ended=true. The round can't be reopened.`,
+        )
+      ) {
+        return;
+      }
+      setCloseStates((s) => ({
+        ...s,
+        [round]: { busy: true, txHash: null, error: null },
+      }));
+      try {
+        const tx = await invoke(account, gameAddr, "close_round", []);
+        setCloseStates((s) => ({
+          ...s,
+          [round]: { busy: false, txHash: tx, error: null },
+        }));
+      } catch (e) {
+        setCloseStates((s) => ({
+          ...s,
+          [round]: {
+            busy: false,
+            txHash: null,
+            error: e instanceof Error ? e.message : String(e),
+          },
+        }));
+      }
+    },
+    [account],
+  );
+
   return (
     <section className="bg-panel border border-edge rounded p-6 space-y-3">
       <h2 className="text-ink text-sm uppercase tracking-widest">
         Rounds ({info?.round_count ?? 0})
       </h2>
       <ul className="text-sm space-y-2">
-        {info?.rounds.map((r) => (
-          <li key={r.round_number} className="border border-edge rounded px-3 py-2 space-y-1">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="text-ink font-mono">Round {r.round_number}</span>
-              <span className="text-muted text-xs font-mono tabular-nums">
-                {new Date(r.started_at * 1000).toISOString().replace("T", " ").slice(0, 19)}Z
-              </span>
-            </div>
-            <div className="text-xs font-mono text-muted truncate" title={r.game}>
-              game {r.game}
-            </div>
-            <div className="text-xs font-mono text-muted truncate" title={r.points}>
-              points {r.points}
-            </div>
-          </li>
-        ))}
+        {info?.rounds.map((r) => {
+          const cs = closeStates[r.round_number] ?? idleInvoke;
+          const alreadyClosed = r.game_ended === true;
+          return (
+            <li
+              key={r.round_number}
+              className="border border-edge rounded px-3 py-2 space-y-1"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <div className="flex items-baseline gap-3">
+                  <span className="text-ink font-mono">Round {r.round_number}</span>
+                  {alreadyClosed && (
+                    <span className="text-muted text-xs uppercase tracking-widest">
+                      closed
+                    </span>
+                  )}
+                </div>
+                <span className="text-muted text-xs font-mono tabular-nums">
+                  {new Date(r.started_at * 1000)
+                    .toISOString()
+                    .replace("T", " ")
+                    .slice(0, 19)}
+                  Z
+                </span>
+              </div>
+              <div className="text-xs font-mono text-muted truncate" title={r.game}>
+                game {r.game}
+              </div>
+              <div className="text-xs font-mono text-muted truncate" title={r.points}>
+                points {r.points}
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                {cs.txHash && (
+                  <a
+                    href={`https://voyager.online/tx/${cs.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-success text-xs font-mono"
+                    title={cs.txHash}
+                  >
+                    closed: {abbrev(cs.txHash)} ↗
+                  </a>
+                )}
+                {cs.error && (
+                  <span className="text-danger text-xs font-mono" title={cs.error}>
+                    {cs.error.length > 60 ? cs.error.slice(0, 60) + "…" : cs.error}
+                  </span>
+                )}
+                <button
+                  onClick={() => void onClose(r.round_number, r.game)}
+                  disabled={!writesEnabled || cs.busy || alreadyClosed}
+                  className="px-3 py-1 bg-danger/10 border border-danger/30 text-danger rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+                  title={
+                    !writesEnabled
+                      ? "Connect with an operator wallet to close"
+                      : alreadyClosed
+                        ? "Round is already closed"
+                        : "End this round (flushes scores, sets game_ended)"
+                  }
+                >
+                  {cs.busy ? "closing…" : "Close round"}
+                </button>
+              </div>
+            </li>
+          );
+        })}
         {info && info.rounds.length === 0 && (
           <li className="text-muted text-xs italic">(No rounds spawned yet.)</li>
         )}

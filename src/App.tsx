@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { AdminBar } from "./components/AdminBar";
 import { Hunt } from "./components/Hunt";
 import type { TargetStats } from "./components/Hunt";
 import { Landing } from "./components/Landing";
@@ -25,11 +24,10 @@ const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) =
 
 function App() {
   // Routes share the same App so the polling/game state survives navigation;
-  // the path only gates which chrome + body render. "/" is the public
-  // landing/game view; "/admin" adds the mock-mode AdminBar; "/operator" is
-  // the V0 factory operator console (separate page, returns early).
+  // the path only gates which body renders. "/" is the public landing/game
+  // view; "/operator" is the V0 factory operator console (separate page,
+  // returns early).
   const { pathname } = useLocation();
-  const isAdmin = pathname === "/admin";
 
   // Operator console is its own page — short-circuit before we set up game
   // polling, registration, leaderboard etc. (it has its own data flow).
@@ -126,9 +124,9 @@ function App() {
 
   // On "/" without a wallet, `me` is the mock-impersonated default (Alice) —
   // but the visitor isn't actually any player, so we shouldn't apply the
-  // "can't hunt yourself" gates. The guard only matters when "/admin" is
-  // driving impersonation or a wallet is connected.
-  const meIsSelf = isAdmin || wallet.address !== null;
+  // "can't hunt yourself" gates. The guard only matters once a wallet is
+  // connected.
+  const meIsSelf = wallet.address !== null;
 
   // Hunting yourself is meaningless — drop the target if it matches `me`.
   useEffect(() => {
@@ -195,12 +193,11 @@ function App() {
   //   - no wallet            → Landing (or read-only Hunt preview on row click)
   //   - wallet, not in round → RegisterPanel
   //   - wallet, waiting      → WaitingPanel
-  //   - wallet, in own round → full game grid (same as /admin)
-  // "/admin" always renders the full game grid; impersonation drives `me`.
-  const showLanding = !isAdmin && !wallet.address;
-  const showRegister = !isAdmin && wallet.address !== null && !isRegistered && !isWaitingForRound;
-  const showWaiting = !isAdmin && isWaitingForRound;
-  const showGameGrid = isAdmin || isInOwnRound;
+  //   - wallet, in own round → full game grid
+  const showLanding = !wallet.address;
+  const showRegister = wallet.address !== null && !isRegistered && !isWaitingForRound;
+  const showWaiting = isWaitingForRound;
+  const showGameGrid = isInOwnRound;
 
   // Seconds until the registered round starts. We approximate it as the
   // remaining round-end-time — at this scale a round always restarts at its
@@ -210,7 +207,6 @@ function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
-      {isAdmin && !USE_REAL && <AdminBar storeVersion={storeVersion} />}
       <SiteHeader
         threshold={game?.threshold}
         roundNumber={game?.round_number}

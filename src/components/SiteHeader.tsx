@@ -8,6 +8,7 @@
 // Presentational only — App owns the wallet state via `useWallet()` so the
 // "/" route gate can branch on it; this component just renders + dispatches.
 
+import { Link } from "react-router-dom";
 import { abbrev } from "../lib/hex";
 import type { WalletConn } from "../hooks/useWallet";
 
@@ -30,7 +31,13 @@ export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, wallet
 
   return (
     <div className="bg-panel border-b border-edge px-4 py-2 flex items-center gap-6 text-sm">
-      <span className="text-ink font-semibold tracking-widest uppercase">Hexposed</span>
+      <Link
+        to="/"
+        className="text-ink font-semibold tracking-widest uppercase hover:text-accent transition-colors"
+        title="Back to game"
+      >
+        Hexposed
+      </Link>
 
       <div className="flex items-center gap-2">
         <span className="text-muted text-xs uppercase tracking-widest">Round</span>
