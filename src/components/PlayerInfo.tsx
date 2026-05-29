@@ -21,6 +21,12 @@ interface Props {
    */
   myPlayerId: string | null;
   onEditMe: () => void;
+  /**
+   * V0: connected wallet is joined on-chain but the disclose key (`secret`)
+   * isn't in this browser. Renders a banner; disclose still wires up but
+   * has no secret to submit so it'd no-op. Defaults to false.
+   */
+  readOnly?: boolean;
 }
 
 /**
@@ -41,6 +47,7 @@ export function PlayerInfo({
   nowSec,
   myPlayerId,
   onEditMe,
+  readOnly = false,
 }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<AnonymityDto | null>(null);
@@ -184,6 +191,17 @@ export function PlayerInfo({
           change identity
         </button>
       </header>
+
+      {readOnly && (
+        <div className="mb-4 px-3 py-2 bg-warn/10 border border-warn/30 rounded text-warn text-xs leading-relaxed">
+          <span className="font-mono uppercase tracking-widest text-[10px]">Read-only</span>
+          <span className="ml-2">
+            Disclose key not in this browser. You can watch your score and
+            threshold pressure; you can't disclose this round. Re-register on
+            the next round to play actively.
+          </span>
+        </div>
+      )}
 
       <AddressGrid
         nibbles={nibbles}

@@ -130,9 +130,17 @@ export const mockApi = {
     return { published: true, size: addrs.length, addresses: addrs };
   },
 
-  // Mock has no chain — return a fake tx hash so the FE flow proceeds.
-  // In real mode this hits `POST /v1/join` against the backend.
-  async joinOnChain(secret: string): Promise<{ player_id: string; tx_hash: string }> {
+  // Mock has no chain — accept the V0 join shape and return a fake tx
+  // hash so the FE flow proceeds. We pull the secret from the inner call
+  // to keep parity with the real backend's extraction.
+  async joinOnChain(req: {
+    wallet: string;
+    outside_execution: {
+      calls: Array<{ calldata: string[] }>;
+    };
+    signature: string[];
+  }): Promise<{ player_id: string; tx_hash: string }> {
+    const secret = req.outside_execution.calls[0]?.calldata[0] ?? "0x0";
     return { player_id: secret, tx_hash: "0xmock" };
   },
 

@@ -131,6 +131,23 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 /**
+ * V0 wallet-in-proof: request body for `POST /v1/join`. The user signs the
+ * SNIP-9 OutsideExecution typed data via `wallet.signMessage`; the backend
+ * wraps it in a relayer outer invoke and runs prove + submit.
+ */
+export interface JoinRequest {
+  wallet: string;
+  outside_execution: {
+    caller: string;
+    nonce: string;
+    execute_after: number;
+    execute_before: number;
+    calls: Array<{ to: string; selector: string; calldata: string[] }>;
+  };
+  signature: string[];
+}
+
+/**
  * V0: response from `POST /v1/join` — the relayer-signed prove+submit cycle.
  */
 export interface JoinResponse {
@@ -149,6 +166,10 @@ export interface FactoryInfo {
   rounds: FactoryRound[];
   as_of_block: number | null;
   synced: boolean;
+  /** V0: relayer wallet address; used as `caller` in the SNIP-9
+   * OutsideExecution payload at register time. Absent when no relayer
+   * is configured. */
+  relayer_address?: string;
 }
 
 export interface FactoryRound {
@@ -171,16 +192,13 @@ const realApi = {
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra }),
   roster: () => get<RosterDto>("/v1/roster"),
   /**
-   * V0: relayer-signed `prove_join → join` for `secret`. Returns the derived
-   * player_id and the gateway-accepted tx hash; the FE polls `/v1/leaderboard`
-   * to see the indexer pick up the resulting `PlayerJoined`.
-   *
-   * Trade-off: the on-chain `player_owner` becomes the backend's relayer
-   * wallet, not the connected user's wallet. See the README for the V0-proper
-   * outside-execution model that would preserve user-side wallet binding.
+   * V0 wallet-in-proof: posts the user-signed SNIP-9 OutsideExecution
+   * wrapping `game.prove_join(secret)`. Backend wraps in a relayer outer
+   * invoke, prove-and-submits Tx B, returns `{player_id, tx_hash}`. The
+   * on-chain `player_owner` is the user's wallet (per the proof's commit).
    */
-  joinOnChain: (secret: string) =>
-    postJson<JoinResponse>("/v1/join", { secret }),
+  joinOnChain: (req: JoinRequest) =>
+    postJson<JoinResponse>("/v1/join", req),
   /** V0: factory address + operator set + round list, for `/operator`. */
   factory: () => get<FactoryInfo>("/v1/factory"),
 };

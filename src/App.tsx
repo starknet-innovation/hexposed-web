@@ -11,7 +11,7 @@ import { SetMe } from "./components/SetMe";
 import { SiteHeader } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
-import type { AnonymityDto, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
+import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
 import { useRegistration } from "./hooks/useRegistration";
@@ -70,6 +70,25 @@ function App() {
   const game = lb?.game ?? null;
   const currentRound = game?.round_number;
 
+  // Factory polling — gives us the active game contract + relayer address +
+  // factory address. Needed by the V0 wallet-in-proof register flow (the
+  // SNIP-9 OutsideExecution payload's caller is the relayer, target is the
+  // round's game). Cheaper poll than the leaderboard since the factory state
+  // changes infrequently.
+  const { data: factoryInfo } = usePolling<FactoryInfo>(() => api.factory(), 10_000, []);
+  const activeRound = factoryInfo?.rounds.find(
+    (r) => r.round_number === (currentRound ?? -1),
+  );
+  const registerCtx = useMemo(() => {
+    if (!factoryInfo || !activeRound || !factoryInfo.relayer_address) return null;
+    return {
+      factoryAddress: factoryInfo.address,
+      gameContract: activeRound.game,
+      relayerAddress: factoryInfo.relayer_address,
+      chainId: "SN_MAIN" as const, // backend pinning ensures the demo runs on mainnet.
+    };
+  }, [factoryInfo, activeRound]);
+
   // Registration lifecycle:
   //   - none / signing / round in future → register or wait
   //   - registered for the current round → "me" is the derived address
@@ -88,9 +107,31 @@ function App() {
       currentRound !== undefined &&
       reg.data.roundNumber < currentRound
     ) {
-      reg.clear();
+      reg.clear(wallet.address ?? undefined);
     }
-  }, [reg, currentRound]);
+  }, [reg, currentRound, wallet.address]);
+
+  // V0: hydrate from localStorage when the user opens the page on a
+  // registration that already exists. Idempotent; only runs once per
+  // (wallet, round) tuple.
+  useEffect(() => {
+    if (reg.status !== "idle") return;
+    if (!wallet.address || !factoryInfo || currentRound === undefined) return;
+    reg.restoreFromStorage(wallet.address, factoryInfo.address, currentRound);
+  }, [reg, wallet.address, factoryInfo, currentRound]);
+
+  // V0 read-only mode: connected, the leaderboard shows a joined player whose
+  // owner is our wallet, but we don't have its secret in this browser. They
+  // can watch but can't disclose.
+  const onChainPlayer = useMemo(() => {
+    if (!wallet.address) return null;
+    const me = wallet.address.toLowerCase();
+    return (
+      players.find((p) => (p.owner ?? "").toLowerCase() === me) ?? null
+    );
+  }, [wallet.address, players]);
+  const isReadOnly =
+    !!wallet.address && !!onChainPlayer && reg.status === "idle";
 
   // When the user is actively playing in their registered round, the derived
   // address is their identity; otherwise fall back to the impersonation-driven
@@ -100,8 +141,15 @@ function App() {
       const addr = reg.data!.derivedAddress;
       return { player_id: addr, address: addr };
     }
+    if (isReadOnly && onChainPlayer) {
+      // V0 read-only: we know our player_id from the leaderboard (owner ==
+      // walletAddress), but we don't have the secret to reveal `address`.
+      // Hunt UI doesn't need the address either — only PlayerInfo's grid
+      // does, and it will render placeholders when address is the player_id.
+      return { player_id: onChainPlayer.player_id, address: onChainPlayer.player_id };
+    }
     return baseMe;
-  }, [isInOwnRound, reg.data, baseMe]);
+  }, [isInOwnRound, isReadOnly, onChainPlayer, reg.data, baseMe]);
 
   const { data: meState } = usePolling<PlayerDto>(
     () => api.player(me.player_id),
@@ -154,12 +202,11 @@ function App() {
 
   const onRegisterClick = () => {
     if (!wallet.account || !wallet.address || currentRound === undefined) return;
-    // V0: rounds don't auto-rotate (the factory owner spawns each), so
-    // "register for the next round" never actually fires unless the owner
-    // manually starts one. We register for the *current* round instead —
-    // when its join window is open the user lands on-chain immediately via
-    // the backend's `POST /v1/join` shortcut.
-    void reg.register(wallet.account, wallet.address, currentRound);
+    if (!registerCtx) return; // factory data still loading
+    // V0 wallet-in-proof: generate a random secret locally, sign the SNIP-9
+    // OutsideExecution wrapping prove_join(secret), POST to backend. Backend
+    // wraps in relayer outer + lands Tx B; player_owner = your wallet.
+    void reg.register(wallet.account, wallet.address, currentRound, registerCtx);
   };
 
   // Stats for the player being hunted — disclosed-digit count, points/min, and
@@ -190,14 +237,15 @@ function App() {
   const myPlayerId = USE_REAL ? null : me.player_id;
 
   // What to show on "/" depends on a small state machine:
-  //   - no wallet            → Landing (or read-only Hunt preview on row click)
-  //   - wallet, not in round → RegisterPanel
-  //   - wallet, waiting      → WaitingPanel
-  //   - wallet, in own round → full game grid
+  //   - no wallet                       → Landing (or read-only Hunt preview on row click)
+  //   - wallet, on-chain but no secret  → game grid in read-only mode
+  //   - wallet, registered              → game grid (active)
+  //   - wallet, waiting for round       → WaitingPanel
+  //   - wallet, otherwise               → RegisterPanel
   const showLanding = !wallet.address;
-  const showRegister = wallet.address !== null && !isRegistered && !isWaitingForRound;
+  const showRegister = wallet.address !== null && !isRegistered && !isReadOnly && !isWaitingForRound;
   const showWaiting = isWaitingForRound;
-  const showGameGrid = isInOwnRound;
+  const showGameGrid = isInOwnRound || isReadOnly;
 
   // Seconds until the registered round starts. We approximate it as the
   // remaining round-end-time — at this scale a round always restarts at its
@@ -227,6 +275,7 @@ function App() {
               nowSec={nowSec}
               myPlayerId={myPlayerId}
               onEditMe={() => setEditing(true)}
+              readOnly={isReadOnly}
             />
           </div>
 
