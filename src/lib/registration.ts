@@ -101,14 +101,20 @@ export async function signRegistration(
 }
 
 /**
- * SHA-256 the signature into a 252-bit hex address (top nibble masked to 0).
+ * SHA-256 the signature into a hex felt safely inside the Stark field.
  * Deterministic for a given signature; not deterministic across re-signs.
+ *
+ * Note on the mask: the Stark prime is `2^251 + 17·2^192 + 1` (≈ `0x080…001`).
+ * Masking the top byte to `0x0f` (252 bits) still admits values from `0x08…`
+ * to `0x0f…` that overflow the field — roughly half of SHA-256 outputs.
+ * Masking to `0x07` (251 bits) guarantees the value is strictly below the
+ * prime at the cost of one bit of entropy (251 bits remain — fine for V0).
  */
 export async function deriveAddressFromSignature(sig: string[]): Promise<string> {
   const enc = new TextEncoder().encode(sig.join("|"));
   const hashBuf = await crypto.subtle.digest("SHA-256", enc);
   const bytes = new Uint8Array(hashBuf);
-  bytes[0] &= 0x0f; // 252-bit felt: top nibble = 0
+  bytes[0] &= 0x07; // strictly below the Stark prime
   let hex = "0x";
   for (const b of bytes) hex += b.toString(16).padStart(2, "0");
   return hex;
