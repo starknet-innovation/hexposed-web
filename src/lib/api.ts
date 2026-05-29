@@ -138,6 +138,26 @@ export interface JoinResponse {
   tx_hash: string;
 }
 
+/** V0: `GET /v1/factory` — factory address + operator set + rounds, for the
+ * operator console (`/operator`). Operator hexes are lowercase and stripped
+ * of leading zeros. */
+export interface FactoryInfo {
+  address: string;
+  operator_count: number;
+  operators: string[];
+  round_count: number;
+  rounds: FactoryRound[];
+  as_of_block: number | null;
+  synced: boolean;
+}
+
+export interface FactoryRound {
+  round_number: number;
+  game: string;
+  points: string;
+  started_at: number;
+}
+
 const realApi = {
   game: () => get<GameInfo>("/v1/game"),
   player: (id: string) => get<PlayerDto>(`/v1/player/${id}`),
@@ -157,6 +177,8 @@ const realApi = {
    */
   joinOnChain: (secret: string) =>
     postJson<JoinResponse>("/v1/join", { secret }),
+  /** V0: factory address + operator set + round list, for `/operator`. */
+  factory: () => get<FactoryInfo>("/v1/factory"),
 };
 
 // Toggle: real backend (when VITE_USE_REAL_BACKEND=1) vs in-browser mock.

@@ -5,6 +5,7 @@ import { Hunt } from "./components/Hunt";
 import type { TargetStats } from "./components/Hunt";
 import { Landing } from "./components/Landing";
 import { Leaderboard } from "./components/Leaderboard";
+import { OperatorConsole } from "./components/OperatorConsole";
 import { PlayerInfo } from "./components/PlayerInfo";
 import { RegisterPanel } from "./components/RegisterPanel";
 import { SetMe } from "./components/SetMe";
@@ -23,11 +24,22 @@ import { mockStore } from "./mock/store";
 const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 function App() {
-  // Two routes share the same App so the polling/game state survives clicks
-  // between them; the path only gates which chrome + body render. "/" is the
-  // public landing/game view; "/admin" adds the mock-mode AdminBar.
+  // Routes share the same App so the polling/game state survives navigation;
+  // the path only gates which chrome + body render. "/" is the public
+  // landing/game view; "/admin" adds the mock-mode AdminBar; "/operator" is
+  // the V0 factory operator console (separate page, returns early).
   const { pathname } = useLocation();
   const isAdmin = pathname === "/admin";
+
+  // Operator console is its own page — short-circuit before we set up game
+  // polling, registration, leaderboard etc. (it has its own data flow).
+  if (pathname === "/operator") {
+    return (
+      <div className="min-h-screen w-full bg-bg text-ink flex flex-col">
+        <OperatorConsole />
+      </div>
+    );
+  }
 
   const wallet = useWallet();
   const reg = useRegistration();

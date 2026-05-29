@@ -135,4 +135,22 @@ export const mockApi = {
   async joinOnChain(secret: string): Promise<{ player_id: string; tx_hash: string }> {
     return { player_id: secret, tx_hash: "0xmock" };
   },
+
+  // Mock has no factory either — return a benign zero state.
+  async factory() {
+    return {
+      address: "0x0",
+      operator_count: 0,
+      operators: [] as string[],
+      round_count: 0,
+      rounds: [] as Array<{
+        round_number: number;
+        game: string;
+        points: string;
+        started_at: number;
+      }>,
+      as_of_block: null,
+      synced: false,
+    };
+  },
 };

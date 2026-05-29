@@ -1,0 +1,521 @@
+// V0 operator console — `/operator` route. Wired to the backend's /v1/factory
+// for reads and to the connected wallet's `account.execute` for writes
+// (`start_new_round`, `add_operator`, `remove_operator`).
+//
+// Permission model mirrors the contract:
+//   - Anyone may view the operator list and rounds.
+//   - Only an address in the operator set may invoke the three write entry
+//     points; the contract enforces this with `'Only operator'`. The UI
+//     additionally disables write controls when the connected wallet is not
+//     an operator, so the user gets immediate feedback instead of a revert.
+
+import { useCallback, useState } from "react";
+import type { WalletAccount } from "starknet";
+import { usePolling } from "../hooks/usePolling";
+import { useWallet } from "../hooks/useWallet";
+import { api, type FactoryInfo } from "../lib/api";
+import { abbrev } from "../lib/hex";
+
+const POLL_MS = 5000;
+
+/** Lowercase, strip leading zeros after 0x — matches what the backend serves. */
+function normalizeHex(h: string): string {
+  const lower = h.trim().toLowerCase();
+  if (!lower.startsWith("0x")) return lower;
+  const stripped = lower.slice(2).replace(/^0+/, "");
+  return "0x" + (stripped.length === 0 ? "0" : stripped);
+}
+
+function isLikelyAddress(h: string): boolean {
+  const s = h.trim();
+  return /^0x[0-9a-fA-F]+$/.test(s) && s.length >= 3 && s.length <= 66;
+}
+
+interface InvokeState {
+  busy: boolean;
+  txHash: string | null;
+  error: string | null;
+}
+
+const idleInvoke: InvokeState = { busy: false, txHash: null, error: null };
+
+/** Wraps `account.execute` into our local state machine + error surface. */
+async function invoke(
+  account: WalletAccount,
+  contract: string,
+  entrypoint: string,
+  calldata: string[],
+): Promise<string> {
+  // starknet.js's WalletAccount.execute on Argent/Braavos returns
+  // { transaction_hash: string }.
+  const res = (await account.execute({
+    contractAddress: contract,
+    entrypoint,
+    calldata,
+  })) as { transaction_hash: string };
+  return res.transaction_hash;
+}
+
+export function OperatorConsole() {
+  const wallet = useWallet();
+  const { data: info, err: infoErr } = usePolling<FactoryInfo>(
+    () => api.factory(),
+    POLL_MS,
+    [],
+  );
+
+  const connectedWallet = wallet.address ? normalizeHex(wallet.address) : null;
+  const operators = info?.operators ?? [];
+  const isOperator = connectedWallet
+    ? operators.includes(connectedWallet)
+    : false;
+  const writesEnabled = isOperator && wallet.account !== null;
+
+  return (
+    <main className="h-full overflow-auto px-6 py-10 flex justify-center">
+      <div className="w-full max-w-3xl space-y-8">
+        <Header
+          info={info}
+          infoErr={infoErr}
+          connectedWallet={connectedWallet}
+          isOperator={isOperator}
+          walletBusy={wallet.busy}
+          onConnect={wallet.connect}
+          onDisconnect={wallet.disconnect}
+        />
+
+        <OperatorSet
+          info={info}
+          connectedWallet={connectedWallet}
+          writesEnabled={writesEnabled}
+          account={wallet.account}
+        />
+
+        <RoundList info={info} />
+
+        <StartRoundForm
+          info={info}
+          writesEnabled={writesEnabled}
+          account={wallet.account}
+        />
+      </div>
+    </main>
+  );
+}
+
+// ── Header ──────────────────────────────────────────────────────────────────
+
+interface HeaderProps {
+  info: FactoryInfo | null;
+  infoErr: string | null;
+  connectedWallet: string | null;
+  isOperator: boolean;
+  walletBusy: boolean;
+  onConnect: () => Promise<void>;
+  onDisconnect: () => Promise<void>;
+}
+
+function Header({
+  info,
+  infoErr,
+  connectedWallet,
+  isOperator,
+  walletBusy,
+  onConnect,
+  onDisconnect,
+}: HeaderProps) {
+  return (
+    <header className="space-y-3">
+      <h1 className="text-ink text-3xl font-semibold tracking-widest uppercase">
+        Operator Console
+      </h1>
+      <p className="text-muted text-sm leading-relaxed">
+        Manages the V0 <span className="text-ink">HexposedFactory</span>:
+        spawn rounds, rotate the operator set. Writes hit the chain through
+        your connected wallet (the backend is not involved). Reads come from
+        the backend's <code className="text-ink">/v1/factory</code>.
+      </p>
+
+      <div className="bg-panel border border-edge rounded p-4 flex items-center justify-between gap-4">
+        <div className="text-sm space-y-1">
+          <div className="flex items-baseline gap-3">
+            <span className="text-muted text-xs uppercase tracking-widest">Factory</span>
+            <span className="text-ink font-mono text-xs" title={info?.address ?? ""}>
+              {info ? abbrev(info.address) : "—"}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-3">
+            <span className="text-muted text-xs uppercase tracking-widest">Wallet</span>
+            {connectedWallet ? (
+              <>
+                <span className="text-ink font-mono text-xs" title={connectedWallet}>
+                  {abbrev(connectedWallet)}
+                </span>
+                <span
+                  className={
+                    isOperator
+                      ? "text-success text-xs font-mono uppercase tracking-widest"
+                      : "text-warn text-xs font-mono uppercase tracking-widest"
+                  }
+                >
+                  {isOperator ? "operator" : "read-only"}
+                </span>
+              </>
+            ) : (
+              <span className="text-muted text-xs italic">not connected</span>
+            )}
+          </div>
+          {info?.as_of_block !== undefined && info?.as_of_block !== null && (
+            <div className="text-muted text-xs">
+              Indexed up to block {info.as_of_block}
+              {info.synced ? "" : " (syncing…)"}
+            </div>
+          )}
+        </div>
+
+        <div>
+          {connectedWallet ? (
+            <button
+              onClick={() => void onDisconnect()}
+              disabled={walletBusy}
+              className="px-4 py-2 bg-bg border border-edge text-ink rounded text-xs uppercase tracking-widest hover:border-muted disabled:opacity-50"
+            >
+              Disconnect
+            </button>
+          ) : (
+            <button
+              onClick={() => void onConnect()}
+              disabled={walletBusy}
+              className="px-4 py-2 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-50"
+            >
+              {walletBusy ? "connecting…" : "Connect wallet"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {infoErr && (
+        <p className="text-danger text-xs font-mono">/v1/factory: {infoErr}</p>
+      )}
+    </header>
+  );
+}
+
+// ── Operator set ────────────────────────────────────────────────────────────
+
+interface OperatorSetProps {
+  info: FactoryInfo | null;
+  connectedWallet: string | null;
+  writesEnabled: boolean;
+  account: WalletAccount | null;
+}
+
+function OperatorSet({ info, connectedWallet, writesEnabled, account }: OperatorSetProps) {
+  const [addr, setAddr] = useState("");
+  const [addState, setAddState] = useState<InvokeState>(idleInvoke);
+  const [removeStates, setRemoveStates] = useState<Record<string, InvokeState>>({});
+
+  const onAdd = useCallback(async () => {
+    if (!account || !info) return;
+    const target = normalizeHex(addr);
+    if (!isLikelyAddress(target)) {
+      setAddState({ busy: false, txHash: null, error: "Not a hex address." });
+      return;
+    }
+    setAddState({ busy: true, txHash: null, error: null });
+    try {
+      const tx = await invoke(account, info.address, "add_operator", [target]);
+      setAddState({ busy: false, txHash: tx, error: null });
+      setAddr("");
+    } catch (e) {
+      setAddState({
+        busy: false,
+        txHash: null,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }, [account, info, addr]);
+
+  const onRemove = useCallback(
+    async (target: string) => {
+      if (!account || !info) return;
+      setRemoveStates((s) => ({ ...s, [target]: { busy: true, txHash: null, error: null } }));
+      try {
+        const tx = await invoke(account, info.address, "remove_operator", [target]);
+        setRemoveStates((s) => ({ ...s, [target]: { busy: false, txHash: tx, error: null } }));
+      } catch (e) {
+        setRemoveStates((s) => ({
+          ...s,
+          [target]: {
+            busy: false,
+            txHash: null,
+            error: e instanceof Error ? e.message : String(e),
+          },
+        }));
+      }
+    },
+    [account, info],
+  );
+
+  return (
+    <section className="bg-panel border border-edge rounded p-6 space-y-4">
+      <div className="flex items-baseline justify-between">
+        <h2 className="text-ink text-sm uppercase tracking-widest">
+          Operators ({info?.operator_count ?? 0})
+        </h2>
+      </div>
+
+      <ul className="text-sm space-y-2">
+        {info?.operators.map((op) => {
+          const isMe = connectedWallet === op;
+          const rs = removeStates[op] ?? idleInvoke;
+          const canRemove = writesEnabled && (info?.operator_count ?? 0) > 1;
+          return (
+            <li
+              key={op}
+              className="flex items-baseline justify-between gap-3 border border-edge rounded px-3 py-2"
+            >
+              <div className="flex items-baseline gap-3 min-w-0 flex-1">
+                <span className="text-ink font-mono text-xs truncate" title={op}>
+                  {op}
+                </span>
+                {isMe && (
+                  <span className="text-accent text-xs uppercase tracking-widest">you</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {rs.txHash && (
+                  <a
+                    href={`https://voyager.online/tx/${rs.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-muted text-xs font-mono"
+                    title={rs.txHash}
+                  >
+                    {abbrev(rs.txHash)} ↗
+                  </a>
+                )}
+                <button
+                  onClick={() => void onRemove(op)}
+                  disabled={!canRemove || rs.busy}
+                  className="px-2 py-1 bg-danger/10 border border-danger/30 text-danger rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+                  title={
+                    !writesEnabled
+                      ? "Connect with an operator wallet to remove"
+                      : (info?.operator_count ?? 0) <= 1
+                        ? "Cannot remove the last operator"
+                        : "Remove this operator"
+                  }
+                >
+                  {rs.busy ? "…" : "Remove"}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+        {info && info.operators.length === 0 && (
+          <li className="text-muted text-xs italic">
+            (Empty — the backend's HEXPOSED_INITIAL_OPERATOR seed may be missing,
+            or no OperatorAdded events have been ingested yet.)
+          </li>
+        )}
+      </ul>
+
+      <div className="border-t border-edge pt-4 space-y-2">
+        <label className="block text-muted text-xs uppercase tracking-widest">
+          Add operator
+        </label>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={addr}
+            onChange={(e) => setAddr(e.target.value)}
+            placeholder="0x..."
+            className="flex-1 bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-xs focus:outline-none focus:border-accent disabled:opacity-50"
+            disabled={!writesEnabled || addState.busy}
+          />
+          <button
+            onClick={() => void onAdd()}
+            disabled={!writesEnabled || addState.busy || addr.trim() === ""}
+            className="px-4 py-2 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+            title={!writesEnabled ? "Connect with an operator wallet to add" : "Add operator"}
+          >
+            {addState.busy ? "submitting…" : "Add"}
+          </button>
+        </div>
+        {addState.txHash && (
+          <p className="text-success text-xs font-mono">
+            tx {abbrev(addState.txHash)} ↗{" "}
+            <a
+              href={`https://voyager.online/tx/${addState.txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+            >
+              voyager
+            </a>
+          </p>
+        )}
+        {addState.error && (
+          <p className="text-danger text-xs font-mono">add_operator: {addState.error}</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ── Round list ──────────────────────────────────────────────────────────────
+
+function RoundList({ info }: { info: FactoryInfo | null }) {
+  return (
+    <section className="bg-panel border border-edge rounded p-6 space-y-3">
+      <h2 className="text-ink text-sm uppercase tracking-widest">
+        Rounds ({info?.round_count ?? 0})
+      </h2>
+      <ul className="text-sm space-y-2">
+        {info?.rounds.map((r) => (
+          <li key={r.round_number} className="border border-edge rounded px-3 py-2 space-y-1">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-ink font-mono">Round {r.round_number}</span>
+              <span className="text-muted text-xs font-mono tabular-nums">
+                {new Date(r.started_at * 1000).toISOString().replace("T", " ").slice(0, 19)}Z
+              </span>
+            </div>
+            <div className="text-xs font-mono text-muted truncate" title={r.game}>
+              game {r.game}
+            </div>
+            <div className="text-xs font-mono text-muted truncate" title={r.points}>
+              points {r.points}
+            </div>
+          </li>
+        ))}
+        {info && info.rounds.length === 0 && (
+          <li className="text-muted text-xs italic">(No rounds spawned yet.)</li>
+        )}
+      </ul>
+    </section>
+  );
+}
+
+// ── Start new round form ────────────────────────────────────────────────────
+
+interface StartRoundFormProps {
+  info: FactoryInfo | null;
+  writesEnabled: boolean;
+  account: WalletAccount | null;
+}
+
+function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
+  const [epoch, setEpoch] = useState("1800");
+  const [growth, setGrowth] = useState("1");
+  const [k, setK] = useState("1");
+  const [state, setState] = useState<InvokeState>(idleInvoke);
+
+  const onSubmit = useCallback(async () => {
+    if (!account || !info) return;
+    const e = parseInt(epoch, 10);
+    const g = parseInt(growth, 10);
+    const kk = BigInt(k);
+    if (!Number.isFinite(e) || e <= 0) {
+      setState({ busy: false, txHash: null, error: "Epoch must be a positive integer." });
+      return;
+    }
+    if (!Number.isFinite(g) || g < 0 || g > 63) {
+      setState({ busy: false, txHash: null, error: "Growth must be 0..63." });
+      return;
+    }
+    setState({ busy: true, txHash: null, error: null });
+    try {
+      const tx = await invoke(account, info.address, "start_new_round", [
+        e.toString(),
+        g.toString(),
+        kk.toString(),
+      ]);
+      setState({ busy: false, txHash: tx, error: null });
+    } catch (err) {
+      setState({
+        busy: false,
+        txHash: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }, [account, info, epoch, growth, k]);
+
+  return (
+    <section className="bg-panel border border-edge rounded p-6 space-y-4">
+      <h2 className="text-ink text-sm uppercase tracking-widest">Start a new round</h2>
+      <div className="grid grid-cols-3 gap-3">
+        <NumField
+          label="Epoch (seconds)"
+          value={epoch}
+          onChange={setEpoch}
+          disabled={!writesEnabled || state.busy}
+        />
+        <NumField
+          label="Threshold growth/epoch"
+          value={growth}
+          onChange={setGrowth}
+          disabled={!writesEnabled || state.busy}
+        />
+        <NumField
+          label="K (points multiplier)"
+          value={k}
+          onChange={setK}
+          disabled={!writesEnabled || state.busy}
+        />
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => void onSubmit()}
+          disabled={!writesEnabled || state.busy}
+          className="px-6 py-2 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+          title={!writesEnabled ? "Connect with an operator wallet to start a round" : ""}
+        >
+          {state.busy ? "submitting…" : "Start round"}
+        </button>
+        {state.txHash && (
+          <span className="text-success text-xs font-mono">
+            tx{" "}
+            <a
+              href={`https://voyager.online/tx/${state.txHash}`}
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+            >
+              {abbrev(state.txHash)} ↗
+            </a>
+          </span>
+        )}
+      </div>
+      {state.error && (
+        <p className="text-danger text-xs font-mono">start_new_round: {state.error}</p>
+      )}
+    </section>
+  );
+}
+
+function NumField({
+  label,
+  value,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <label className="block space-y-1">
+      <span className="block text-muted text-xs uppercase tracking-widest">{label}</span>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        inputMode="numeric"
+        className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm tabular-nums focus:outline-none focus:border-accent disabled:opacity-50"
+      />
+    </label>
+  );
+}
