@@ -26,15 +26,13 @@ export function RegisterPanel({ currentRound, nextRound, onRegister, signing, jo
       <div className="w-full max-w-2xl space-y-8">
         <header className="space-y-3">
           <h1 className="text-ink text-3xl font-semibold tracking-widest uppercase">
-            Round {currentRound} is already underway
+            Round <span className="text-accent">{currentRound}</span> is open
           </h1>
           <p className="text-muted leading-relaxed">
-            Players for round{" "}
-            <span className="text-ink font-mono tabular-nums">{currentRound}</span> registered before
-            it started — joining mid-round would break the anonymity-set guarantees. Register now
-            for round{" "}
-            <span className="text-ink font-mono tabular-nums">{nextRound}</span> and you'll be
-            seated as soon as it begins.
+            The join window for round{" "}
+            <span className="text-ink font-mono tabular-nums">{currentRound}</span> is still open.
+            Register now and the backend will land your <span className="text-ink">join</span>{" "}
+            transaction on-chain immediately — you'll be playing within a couple of blocks.
           </p>
         </header>
 
@@ -42,18 +40,21 @@ export function RegisterPanel({ currentRound, nextRound, onRegister, signing, jo
           <h2 className="text-ink text-sm uppercase tracking-widest">What happens when you register</h2>
           <ol className="text-muted text-sm leading-relaxed list-decimal list-inside space-y-1">
             <li>
-              Your wallet signs a message:{" "}
+              Your wallet signs a SNIP-12 message:{" "}
               <span className="text-ink italic">
                 "I am user 0x… and I register for round {nextRound}"
               </span>
-              .
+              . Off-chain, no gas.
             </li>
-            <li>The signature is hashed into your secret round identity (a 252-bit felt).</li>
             <li>
-              When round{" "}
-              <span className="text-ink font-mono tabular-nums">{nextRound}</span> starts you'll be
-              dropped in as a player. The round's anonymity-set decoys are minted at round start,
-              and other people have to identify you by your disclosures.
+              The signature is hashed into your secret round identity (a 252-bit felt). Hunters
+              will try to identify it by your disclosures.
+            </li>
+            <li>
+              The backend runs the SNIP-36 prove + join cycle on-chain (it pays the gas; in this
+              demo, the on-chain <span className="text-ink">player_owner</span> is the
+              relayer wallet, not yours — see the repo README for the V0-proper outside-execution
+              path that preserves your wallet binding).
             </li>
           </ol>
         </section>
