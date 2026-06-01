@@ -9,12 +9,13 @@ interface Props {
    * because rounds don't auto-rotate (the FE registers for the current
    * round and the user lands on-chain immediately via /v1/join). */
   nextRound: number;
-  /** Click handler for the Register button — signs the registration message. */
+  /** Click handler for the Register button — signs the SNIP-9 outside-execution. */
   onRegister: () => void;
   /** Disables the button while a signing OR on-chain join is in flight. */
   signing: boolean;
-  /** True between the SNIP-12 sign succeeding and the relayer's /v1/join
-   * returning a tx hash. Shifts button copy to "joining on-chain…". */
+  /** True between the SNIP-9 sign succeeding and the relayer's /v1/join
+   * returning a tx hash — i.e. while the proof is being generated. Shifts
+   * button copy to "proving registration…". */
   joining?: boolean;
   /** True after /v1/join returns, while we wait for the join to show up
    * ACTIVE on-chain. We don't advance to the disclosure screen until then. */
@@ -61,21 +62,21 @@ export function RegisterPanel({
           <h2 className="text-ink text-sm uppercase tracking-widest">What happens when you register</h2>
           <ol className="text-muted text-sm leading-relaxed list-decimal list-inside space-y-1">
             <li>
-              Your wallet signs a SNIP-12 message:{" "}
-              <span className="text-ink italic">
-                "I am user 0x… and I register for round {nextRound}"
-              </span>
-              . Off-chain, no gas.
+              A random <span className="text-ink">secret</span> (a 252-bit felt) is generated in
+              your browser — your private round identity. Hunters try to recover it from the
+              digits you disclose. It never leaves this device except inside the proof.
             </li>
             <li>
-              The signature is hashed into your secret round identity (a 252-bit felt). Hunters
-              will try to identify it by your disclosures.
+              Your wallet signs a <span className="text-ink">SNIP-9 outside-execution</span>{" "}
+              authorizing a relayer to run <span className="text-ink">prove_join(secret)</span> as
+              you. One signature, off-chain, no gas.
             </li>
             <li>
-              The backend runs the SNIP-36 prove + join cycle on-chain (it pays the gas; in this
-              demo, the on-chain <span className="text-ink">player_owner</span> is the
-              relayer wallet, not yours — see the repo README for the V0-proper outside-execution
-              path that preserves your wallet binding).
+              The relayer proves and submits your <span className="text-ink">join</span> on-chain
+              and pays the gas. Because it dispatches through your account, the on-chain{" "}
+              <span className="text-ink">player_owner</span> is{" "}
+              <span className="text-ink">your wallet</span> — not the relayer. You're in once the
+              transaction confirms.
             </li>
           </ol>
         </section>
