@@ -11,6 +11,7 @@ import { SetMe } from "./components/SetMe";
 import { SiteHeader } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
+import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
@@ -138,8 +139,11 @@ function App() {
   // base. Memoised so the polls below get a stable identity object.
   const me = useMemo<Me>(() => {
     if (isInOwnRound) {
-      const addr = reg.data!.derivedAddress;
-      return { player_id: addr, address: addr };
+      // `derivedAddress` is the secret — what hunters disclose nibbles of (so
+      // it's the grid `address`). The on-chain id is Poseidon([secret]); use it
+      // for every player read (player/anonymity), not the raw secret.
+      const secret = reg.data!.derivedAddress;
+      return { player_id: computePlayerId(secret), address: secret };
     }
     if (isReadOnly && onChainPlayer) {
       // V0 read-only: we know our player_id from the leaderboard (owner ==
@@ -227,6 +231,7 @@ function App() {
       disclosedCount: entry.disclosed_count,
       rank,
       perMin: ratePerMin(entry.disclosed_count, k),
+      eliminated: entry.status === "eliminated",
     };
   }, [huntTargetId, players, game]);
 
@@ -274,6 +279,7 @@ function App() {
               myAnonymity={myAnon}
               nowSec={nowSec}
               myPlayerId={myPlayerId}
+              discloseSecret={isInOwnRound && reg.data ? reg.data.derivedAddress : null}
               onEditMe={() => setEditing(true)}
               readOnly={isReadOnly}
             />
@@ -341,6 +347,9 @@ function App() {
                   onRegister={onRegisterClick}
                   signing={reg.status === "signing" || reg.status === "joining"}
                   joining={reg.status === "joining"}
+                  confirming={reg.status === "confirming"}
+                  joinTxHash={reg.data?.joinTxHash}
+                  onCancel={() => reg.clear(wallet.address ?? undefined)}
                   error={reg.error}
                 />
               ) : null}

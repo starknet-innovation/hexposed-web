@@ -1,8 +1,42 @@
 import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
 import type { AnonymityDto } from "../lib/api";
 import { abbrev, addressNibbles, fmtNum } from "../lib/hex";
+import { computePlayerId } from "../lib/poseidon";
 import { useNowTick } from "../hooks/usePolling";
 import { mockStore } from "../mock/store";
+
+/** Poll a snipe tx until it (pre)confirms or reverts. */
+async function pollTx(hash: string): Promise<{ reverted: boolean; reason: string | null }> {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try {
+      const s = await api.txStatus(hash);
+      if (s.reverted) return { reverted: true, reason: s.failure_reason };
+      if (s.confirmed) return { reverted: false, reason: null };
+    } catch {
+      // transient — keep polling
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return { reverted: false, reason: null };
+}
+
+/** Distil a contract revert reason to its felt-encoded assert string. */
+function shortReason(reason: string | null): string {
+  if (!reason) return "unknown reason";
+  const m = reason.match(/'([^']+)'/);
+  return m ? m[1] : reason.split("\n")[0].slice(0, 120);
+}
+
+/** Felt equality regardless of hex padding / case. */
+function eqFelt(a: string, b: string): boolean {
+  try {
+    return BigInt(a) === BigInt(b);
+  } catch {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+}
 
 /** Stats for the target row in the leaderboard, computed in App. */
 export interface TargetStats {
@@ -11,6 +45,9 @@ export interface TargetStats {
   rank: number;
   /** Points/min at the target's current state (count² × k × 60). */
   perMin: bigint;
+  /** True once the target has been identified/eliminated on-chain — hunting is
+   * closed for them. */
+  eliminated: boolean;
 }
 
 /**
@@ -42,7 +79,10 @@ type HuntState =
   | { kind: "idle" }
   | { kind: "identifying"; address: string; deadline: number }
   | { kind: "miss"; address: string }
-  | { kind: "hit"; address: string };
+  | { kind: "hit"; address: string }
+  // Real on-chain snipe in flight (relayer submitting identify_player + confirm).
+  | { kind: "sniping"; address: string; txHash?: string }
+  | { kind: "error"; address: string; message: string };
 
 export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
@@ -53,9 +93,12 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
   }, [targetId]);
 
   const candidates = anonymity?.candidates ?? [];
+  // Target already identified/eliminated on-chain — hunting is closed.
+  const eliminated = targetStats?.eliminated ?? false;
 
   const onPick = (address: string) => {
     if (readOnly) return; // identification requires a connected wallet
+    if (eliminated) return; // already taken out
     if (state.kind === "identifying") return;
     // 10–12s variable to match the spec's pacing.
     const ms = 10000 + Math.floor(Math.random() * 2000);
@@ -63,11 +106,10 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
     setTimeout(() => {
       let hit: boolean;
       if (USE_REAL) {
-        // TODO (real mode): replace with the on-chain Poseidon check — call a
-        // backend endpoint or compute Poseidon([address]) in-browser and
-        // compare to targetId. For now, approximate via the operator's filter:
-        // if the candidate set is already one, that candidate is the answer.
-        hit = anonymity?.candidate_count === 1 && candidates[0] === address;
+        // The exact on-chain check: identify succeeds iff
+        // Poseidon([claimed_secret]) == target_player_id. Compute it locally so
+        // a miss never wastes an on-chain snipe.
+        hit = !!targetId && eqFelt(computePlayerId(address), targetId);
       } else {
         // Mock mode: ground truth is in the store.
         hit = targetId ? mockStore.tryIdentify(targetId, address) : false;
@@ -78,16 +120,34 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
 
   const onSnipe = () => {
     if (state.kind !== "hit" || !targetId) return;
-    if (USE_REAL) {
-      // TODO: send `identify_player(claimed_address, player_id)` on-chain via
-      // get-starknet (plain invoke, no SNIP-36 proof needed).
-      alert(`TODO (real mode): snipe ${state.address}\nplayer_id ${targetId}`);
+    const address = state.address;
+
+    if (!USE_REAL) {
+      mockStore.eliminateByIdentify(targetId, meAddress);
+      // Reset so the post-elimination state (target gone from leaderboard) is
+      // visible without the "You got them!" panel sticking around.
+      setState({ kind: "idle" });
       return;
     }
-    mockStore.eliminateByIdentify(targetId, meAddress);
-    // Reset so the post-elimination state (target gone from leaderboard) is
-    // visible without the "You got them!" panel sticking around.
-    setState({ kind: "idle" });
+
+    // Real mode: relayer submits identify_player(claimed_secret, target); we
+    // poll the tx. On success the target is eliminated and the leaderboard
+    // poll reflects it.
+    setState({ kind: "sniping", address });
+    void (async () => {
+      try {
+        const res = await api.identify({ claimed_secret: address, target_player_id: targetId });
+        setState({ kind: "sniping", address, txHash: res.tx_hash });
+        const outcome = await pollTx(res.tx_hash);
+        if (outcome.reverted) {
+          setState({ kind: "error", address, message: `Snipe reverted on-chain: ${shortReason(outcome.reason)}.` });
+          return;
+        }
+        setState({ kind: "idle" });
+      } catch (e) {
+        setState({ kind: "error", address, message: e instanceof Error ? e.message : String(e) });
+      }
+    })();
   };
 
   if (!targetId) {
@@ -134,29 +194,50 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
         </div>
       </header>
 
-      {readOnly && (
-        <div className="mb-3 px-3 py-2 bg-accent/10 border border-accent/30 rounded text-accent text-xs uppercase tracking-widest text-center">
-          Connect a wallet to identify candidates
+      {eliminated ? (
+        <div className="flex flex-col items-center justify-center py-10 gap-2">
+          <div className="text-danger text-lg">That address has been taken out.</div>
+          <div className="text-muted text-sm italic">
+            This player is already eliminated — pick another target from the leaderboard.
+          </div>
         </div>
-      )}
+      ) : (
+        <>
+          {readOnly && (
+            <div className="mb-3 px-3 py-2 bg-accent/10 border border-accent/30 rounded text-accent text-xs uppercase tracking-widest text-center">
+              Connect a wallet to identify candidates
+            </div>
+          )}
 
-      {state.kind === "identifying" && (
-        <Identifying address={state.address} deadline={state.deadline} />
-      )}
-      {state.kind === "miss" && (
-        <ResultMiss address={state.address} onTryAgain={() => setState({ kind: "idle" })} />
-      )}
-      {state.kind === "hit" && (
-        <ResultHit address={state.address} onSnipe={onSnipe} />
-      )}
+          {state.kind === "identifying" && (
+            <Identifying address={state.address} deadline={state.deadline} />
+          )}
+          {state.kind === "miss" && (
+            <ResultMiss address={state.address} onTryAgain={() => setState({ kind: "idle" })} />
+          )}
+          {state.kind === "hit" && <ResultHit address={state.address} onSnipe={onSnipe} />}
+          {state.kind === "sniping" && <Sniping txHash={state.txHash} />}
+          {state.kind === "error" && (
+            <div className="text-danger text-sm">
+              {state.message}{" "}
+              <button
+                onClick={() => setState({ kind: "idle" })}
+                className="ml-2 text-xs text-muted hover:text-ink underline underline-offset-2"
+              >
+                dismiss
+              </button>
+            </div>
+          )}
 
-      {state.kind === "idle" && (
-        <Cloud
-          candidates={candidates}
-          disclosures={anonymity?.disclosures ?? []}
-          onPick={onPick}
-          readOnly={readOnly}
-        />
+          {state.kind === "idle" && (
+            <Cloud
+              candidates={candidates}
+              disclosures={anonymity?.disclosures ?? []}
+              onPick={onPick}
+              readOnly={readOnly}
+            />
+          )}
+        </>
       )}
     </section>
   );
@@ -268,6 +349,30 @@ function Identifying({ address, deadline }: { address: string; deadline: number 
       </div>
       <div className="text-ink uppercase tracking-widest text-sm">Identifying…</div>
       <div className="font-mono text-xs text-muted">{abbrev(address, 12, 8)}</div>
+    </div>
+  );
+}
+
+function Sniping({ txHash }: { txHash?: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-6 gap-3">
+      <div className="relative w-16 h-16 flex items-center justify-center">
+        <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
+        <div className="absolute inset-0 rounded-full border-4 border-danger border-t-transparent animate-spin"></div>
+      </div>
+      <div className="text-ink uppercase tracking-widest text-sm">
+        {txHash ? "Confirming snipe on-chain…" : "Submitting snipe…"}
+      </div>
+      {txHash && (
+        <a
+          href={`https://voyager.online/tx/${txHash}`}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent text-xs font-mono underline underline-offset-2 break-all"
+        >
+          {abbrev(txHash, 12, 8)}
+        </a>
+      )}
     </div>
   );
 }

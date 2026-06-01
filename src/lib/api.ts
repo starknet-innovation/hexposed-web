@@ -116,7 +116,11 @@ export interface RosterDto {
 // ── Fetchers ──────────────────────────────────────────────────────────────────
 
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`${BASE}${path}`);
+  // `no-store`: these endpoints are polled for live state, and the backend
+  // sets no Cache-Control — without this the browser serves repeat GETs from
+  // its HTTP cache, so a disclose/score update only appears after a hard
+  // reload. Force every poll to hit the network.
+  const r = await fetch(`${BASE}${path}`, { cache: "no-store" });
   if (!r.ok) throw new Error(`${path}: HTTP ${r.status} ${await r.text()}`);
   return r.json();
 }
@@ -153,6 +157,24 @@ export interface JoinRequest {
 export interface JoinResponse {
   player_id: string;
   tx_hash: string;
+}
+
+/** V0: `POST /v1/disclose` — reveal nibbles at `positions`. Backend derives the
+ * values from the secret, proves `prove_disclose`, and submits `disclose_digits`. */
+export interface DiscloseRequest {
+  secret: string;
+  positions: number[];
+}
+
+/** V0: `GET /v1/tx/:hash` — distilled tx status for the join-confirmation poll. */
+export interface TxStatus {
+  finality_status: string | null;
+  execution_status: string | null;
+  failure_reason: string | null;
+  /** At least preconfirmed (PRE_CONFIRMED / ACCEPTED_ON_L2 / L1) and not reverted. */
+  confirmed: boolean;
+  /** Reverted on-chain (e.g. 'Join window closed'). */
+  reverted: boolean;
 }
 
 /** V0: `GET /v1/factory` — factory address + operator set + rounds, for the
@@ -199,6 +221,16 @@ const realApi = {
    */
   joinOnChain: (req: JoinRequest) =>
     postJson<JoinResponse>("/v1/join", req),
+  /** V0: disclose nibbles at `positions` (backend proves + submits). Returns
+   * the same `{player_id, tx_hash}` shape as join. */
+  disclose: (req: DiscloseRequest) =>
+    postJson<JoinResponse>("/v1/disclose", req),
+  /** V0: snipe — `identify_player(claimed_secret, target)` (relayer-submitted,
+   * no proof). Returns `{tx_hash}`. */
+  identify: (req: { claimed_secret: string; target_player_id: string }) =>
+    postJson<{ tx_hash: string }>("/v1/identify", req),
+  /** V0: poll a tx's finality/execution status (join/disclose confirmation). */
+  txStatus: (hash: string) => get<TxStatus>(`/v1/tx/${hash}`),
   /** V0: factory address + operator set + round list, for `/operator`. */
   factory: () => get<FactoryInfo>("/v1/factory"),
 };

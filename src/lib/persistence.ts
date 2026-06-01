@@ -23,6 +23,15 @@ export interface StoredRegistration {
   joinTxHash: string;
   /** Unix seconds. */
   joinedAt: number;
+  /**
+   * True once the join has been observed ACTIVE on-chain. The secret is
+   * persisted before confirmation (so a mid-flight tab close doesn't lose the
+   * disclose key), but the UI must not treat the player as registered — i.e.
+   * must not show the disclosure screen — until this is true. Optional for
+   * backward-compat with entries written before this field existed (treated
+   * as unconfirmed → re-verified on load).
+   */
+  confirmed?: boolean;
 }
 
 function key(walletAddress: string): string {

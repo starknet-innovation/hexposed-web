@@ -20,6 +20,13 @@ interface Props {
    * (Disclose falls back to a TODO toast).
    */
   myPlayerId: string | null;
+  /**
+   * Real-mode disclose key: the player's `secret` when they're an active
+   * registered player in this browser. Null in read-only mode (we hold no
+   * secret) and in mock mode (which discloses via the mock store). When set,
+   * the Disclose button performs the real on-chain disclose via `/v1/disclose`.
+   */
+  discloseSecret?: string | null;
   onEditMe: () => void;
   /**
    * V0: connected wallet is joined on-chain but the disclose key (`secret`)
@@ -36,7 +43,36 @@ interface Props {
  */
 type DiscloseState =
   | { kind: "idle" }
-  | { kind: "pending"; positions: number[]; deadline: number };
+  // Mock pacing: a fixed-duration fake wait.
+  | { kind: "pending"; positions: number[]; deadline: number }
+  // Real flow: prove (backend) → confirm (poll the tx).
+  | { kind: "working"; positions: number[]; phase: "proving" | "confirming"; txHash?: string }
+  | { kind: "error"; message: string };
+
+/** Poll a disclose tx until it (pre)confirms or reverts (mirrors join). */
+async function pollDiscloseTx(
+  hash: string,
+): Promise<{ reverted: boolean; reason: string | null }> {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try {
+      const s = await api.txStatus(hash);
+      if (s.reverted) return { reverted: true, reason: s.failure_reason };
+      if (s.confirmed) return { reverted: false, reason: null };
+    } catch {
+      // transient — keep polling
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return { reverted: false, reason: null };
+}
+
+/** Distil a contract revert reason to its felt-encoded assert string. */
+function shortReason(reason: string | null): string {
+  if (!reason) return "unknown reason";
+  const m = reason.match(/'([^']+)'/);
+  return m ? m[1] : reason.split("\n")[0].slice(0, 120);
+}
 
 export function PlayerInfo({
   game,
@@ -46,6 +82,7 @@ export function PlayerInfo({
   myAnonymity,
   nowSec,
   myPlayerId,
+  discloseSecret = null,
   onEditMe,
   readOnly = false,
 }: Props) {
@@ -143,34 +180,58 @@ export function PlayerInfo({
   };
 
   const onDisclose = () => {
-    if (discloseState.kind === "pending") return;
+    if (discloseState.kind === "pending" || discloseState.kind === "working") return;
     const positions = [...selected];
-    if (!myPlayerId) {
-      // Real mode: no wallet/signing wired yet — keep the TODO toast. The
-      // pacing slowdown only applies to the mock since the real flow's wait
-      // will come from /v1/prove + on-chain confirmation.
-      alert(
-        `TODO (real mode): disclose ${positions.length} digit(s)\n` +
-          positions.map((p) => `  pos=${p}  value=${nibbles[p]}`).join("\n"),
-      );
+    if (positions.length === 0) return;
+
+    // Real mode: backend proves prove_disclose + submits disclose_digits; we
+    // poll the tx to confirmation, then let the polling refresh the grid.
+    if (discloseSecret) {
+      setDiscloseState({ kind: "working", positions, phase: "proving" });
+      void (async () => {
+        try {
+          const res = await api.disclose({ secret: discloseSecret, positions });
+          setDiscloseState({ kind: "working", positions, phase: "confirming", txHash: res.tx_hash });
+          const outcome = await pollDiscloseTx(res.tx_hash);
+          if (outcome.reverted) {
+            setDiscloseState({
+              kind: "error",
+              message: `Disclose reverted on-chain: ${shortReason(outcome.reason)}.`,
+            });
+            return;
+          }
+          // Confirmed (or timed out — the disclosure will surface via polling).
+          setSelected(new Set());
+          setPreview(null);
+          setDiscloseState({ kind: "idle" });
+        } catch (e) {
+          setDiscloseState({
+            kind: "error",
+            message: e instanceof Error ? e.message : String(e),
+          });
+        }
+      })();
       return;
     }
+
     // Mock mode: pretend it takes 10–12 s (matches Hunt's Identifying pacing).
     // Capture the current playerId now so an admin-bar impersonation switch
     // (or a wallet identity change) mid-wait can't redirect the write.
-    const targetPlayerId = myPlayerId;
-    const ms = 10000 + Math.floor(Math.random() * 2000);
-    const deadline = Date.now() + ms;
-    setDiscloseState({ kind: "pending", positions, deadline });
-    setTimeout(() => {
-      mockStore.disclose(targetPlayerId, positions);
-      setSelected(new Set());
-      setPreview(null);
-      setDiscloseState({ kind: "idle" });
-    }, ms);
+    if (myPlayerId) {
+      const targetPlayerId = myPlayerId;
+      const ms = 10000 + Math.floor(Math.random() * 2000);
+      const deadline = Date.now() + ms;
+      setDiscloseState({ kind: "pending", positions, deadline });
+      setTimeout(() => {
+        mockStore.disclose(targetPlayerId, positions);
+        setSelected(new Set());
+        setPreview(null);
+        setDiscloseState({ kind: "idle" });
+      }, ms);
+    }
   };
 
-  const disclosing = discloseState.kind === "pending";
+  const disclosing = discloseState.kind === "pending" || discloseState.kind === "working";
 
   const currentSet = myAnonymity?.candidate_count;
   const previewSet = preview?.candidate_count;
@@ -303,12 +364,32 @@ export function PlayerInfo({
         </div>
       )}
 
-      {!eliminated && disclosing && (
+      {!eliminated && discloseState.kind === "pending" && (
         <Disclosing
-          count={discloseState.kind === "pending" ? discloseState.positions.length : 0}
-          deadline={discloseState.kind === "pending" ? discloseState.deadline : 0}
+          count={discloseState.positions.length}
+          deadline={discloseState.deadline}
           nowSec={nowSec}
         />
+      )}
+
+      {!eliminated && discloseState.kind === "working" && (
+        <DisclosingReal
+          count={discloseState.positions.length}
+          phase={discloseState.phase}
+          txHash={discloseState.txHash}
+        />
+      )}
+
+      {discloseState.kind === "error" && (
+        <div className="mt-6 text-danger text-sm">
+          {discloseState.message}{" "}
+          <button
+            onClick={() => setDiscloseState({ kind: "idle" })}
+            className="ml-2 text-xs text-muted hover:text-ink underline underline-offset-2"
+          >
+            dismiss
+          </button>
+        </div>
       )}
 
       {!eliminated && !disclosing && !gameEnded && selected.size > 0 && (
@@ -382,6 +463,47 @@ function Disclosing({
         <div className="text-muted text-xs font-mono mt-0.5">
           {count} digit{count === 1 ? "" : "s"} pending
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Real-mode disclose progress: prove (backend) → confirm (poll tx). No fixed
+ * countdown — proving takes a variable time — so we show an indeterminate
+ * spinner with the current phase and (once submitted) a tx link. */
+function DisclosingReal({
+  count,
+  phase,
+  txHash,
+}: {
+  count: number;
+  phase: "proving" | "confirming";
+  txHash?: string;
+}) {
+  return (
+    <div className="mt-6 flex items-center gap-4">
+      <div className="relative w-12 h-12 flex items-center justify-center">
+        <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
+        <div className="absolute inset-0 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
+      </div>
+      <div>
+        <div className="text-ink uppercase tracking-widest text-sm">
+          {phase === "proving" ? "Proving disclosure…" : "Confirming on-chain…"}
+        </div>
+        <div className="text-muted text-xs font-mono mt-0.5">
+          {count} digit{count === 1 ? "" : "s"} ·{" "}
+          {phase === "proving" ? "generating SNIP-36 proof" : "waiting for the tx"}
+        </div>
+        {txHash && (
+          <a
+            href={`https://voyager.online/tx/${txHash}`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-accent text-xs font-mono underline underline-offset-2 break-all"
+          >
+            {txHash.slice(0, 14)}…
+          </a>
+        )}
       </div>
     </div>
   );

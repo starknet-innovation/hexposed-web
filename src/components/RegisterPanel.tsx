@@ -16,11 +16,32 @@ interface Props {
   /** True between the SNIP-12 sign succeeding and the relayer's /v1/join
    * returning a tx hash. Shifts button copy to "joining on-chain…". */
   joining?: boolean;
-  /** Last sign attempt's error message, if any. */
+  /** True after /v1/join returns, while we wait for the join to show up
+   * ACTIVE on-chain. We don't advance to the disclosure screen until then. */
+  confirming?: boolean;
+  /** The submitted join tx hash, shown during `confirming` so the user can
+   * track it on a block explorer. */
+  joinTxHash?: string;
+  /** Abandon the current (e.g. never-confirming) registration and return to a
+   * clean register state. Shown during `confirming`. */
+  onCancel?: () => void;
+  /** Last attempt's message: a sign/submit failure, or (during `confirming`)
+   * an on-chain-confirmation timeout note. */
   error: string | null;
 }
 
-export function RegisterPanel({ currentRound, nextRound, onRegister, signing, joining, error }: Props) {
+export function RegisterPanel({
+  currentRound,
+  nextRound,
+  onRegister,
+  signing,
+  joining,
+  confirming,
+  joinTxHash,
+  onCancel,
+  error,
+}: Props) {
+  const busy = signing || joining || confirming;
   return (
     <main className="h-full overflow-auto px-6 py-12 flex justify-center">
       <div className="w-full max-w-2xl space-y-8">
@@ -62,17 +83,48 @@ export function RegisterPanel({ currentRound, nextRound, onRegister, signing, jo
         <section className="space-y-3">
           <button
             onClick={onRegister}
-            disabled={signing}
+            disabled={busy}
             className="px-8 py-3 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded font-medium uppercase tracking-widest text-base disabled:opacity-50"
           >
-            {joining
-              ? "joining on-chain…"
-              : signing
-                ? "signing…"
-                : `Register for round ${nextRound}`}
+            {confirming
+              ? "confirming on-chain…"
+              : joining
+                ? "proving registration..."
+                : signing
+                  ? "signing…"
+                  : `Register for round ${nextRound}`}
           </button>
+          {confirming && !error && (
+            <p className="text-muted text-xs font-mono">
+              Join submitted. Waiting for it to confirm on-chain before you can
+              disclose — this is usually a few blocks.
+            </p>
+          )}
+          {confirming && joinTxHash && (
+            <p className="text-muted text-xs font-mono break-all">
+              tx{" "}
+              <a
+                href={`https://voyager.online/tx/${joinTxHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent underline underline-offset-2"
+              >
+                {joinTxHash}
+              </a>
+            </p>
+          )}
           {error && (
-            <p className="text-danger text-xs font-mono">Sign failed: {error}</p>
+            <p className="text-danger text-xs font-mono">
+              {confirming ? error : `Sign failed: ${error}`}
+            </p>
+          )}
+          {confirming && onCancel && (
+            <button
+              onClick={onCancel}
+              className="text-xs text-muted hover:text-ink underline underline-offset-2"
+            >
+              start over
+            </button>
           )}
         </section>
       </div>

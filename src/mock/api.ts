@@ -144,6 +144,28 @@ export const mockApi = {
     return { player_id: secret, tx_hash: "0xmock" };
   },
 
+  // Mock disclose isn't used (mock mode applies disclosures via mockStore in
+  // PlayerInfo directly), but the method must exist to match the real surface.
+  async disclose(req: { secret: string; positions: number[] }) {
+    return { player_id: req.secret, tx_hash: "0xmock" };
+  },
+
+  // Mock identify isn't used (mock mode eliminates via mockStore in Hunt).
+  async identify(_req: { claimed_secret: string; target_player_id: string }) {
+    return { tx_hash: "0xmock" };
+  },
+
+  // Mock: a tx is instantly "confirmed" (no real chain to poll).
+  async txStatus(_hash: string) {
+    return {
+      finality_status: "ACCEPTED_ON_L2",
+      execution_status: "SUCCEEDED",
+      failure_reason: null,
+      confirmed: true,
+      reverted: false,
+    };
+  },
+
   // Mock has no factory either — return a benign zero state.
   async factory() {
     return {

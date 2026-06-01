@@ -3,13 +3,16 @@
 React + Vite + TypeScript + Tailwind frontend for the Hexposed game. Reads/writes
 against the [`hexposed-backend`][backend].
 
-> **V0 alignment.** This frontend's mock store already implements the V0
-> design: per-round 30-min cadence, 3-min threshold cadence, SNIP-12
-> signature → 252-bit secret via SHA-256, decoy pool generated per round,
-> wallet bound at registration. Switching to the real backend lands on the
-> mainnet V0 deploy (`hexposed-contract` V0 section in that repo's README).
-> The earlier "bounded-roster" off-chain anonymity layer is **legacy** —
-> V0 binds wallet ↔ player_id publicly on-chain via `PlayerJoined.owner`.
+> **V0 alignment.** In real-backend mode the full play loop — join, disclose,
+> hunt, snipe — is wired against the live mainnet V0 deploy
+> (`hexposed-contract` V0 section in that repo's README). Join uses the V0
+> **wallet-in-proof** path: the wallet signs a SNIP-9 OutsideExecution that
+> wraps `prove_join(secret)`, the backend's relayer broadcasts it, and the
+> on-chain `player_owner` ends up being the user's wallet — not the relayer.
+> The mock store implements the same V0 game shape (per-round cadence,
+> threshold cadence, per-round roster) for offline UX work. The earlier
+> "bounded-roster" off-chain anonymity layer is **legacy** — V0 binds wallet ↔
+> player_id publicly on-chain via `PlayerJoined.owner`.
 
 ## Layout
 
@@ -41,7 +44,9 @@ disclosure threshold (auto-eliminates anyone below it), and reset the whole
 simulation to zero.
 
 To talk to the **real backend** instead (against the live mainnet contract),
-set both flags:
+set `VITE_USE_REAL_BACKEND=1`. This single flag switches the `api` client
+(`src/lib/api.ts`) from the in-browser mock to the real backend, reached through
+the Vite dev-server `/v1` proxy:
 
 ```bash
 VITE_USE_REAL_BACKEND=1 npm run dev
@@ -73,48 +78,64 @@ OPERATOR_TOKEN=devtoken BIND_ADDR=127.0.0.1:8080 cargo run
   visibly evolves: scores rebase on flush, anonymity sets shrink, eliminated
   players freeze. See `src/mock/`.
 
-**Real-backend mode (`VITE_USE_REAL_BACKEND=1`):** reads are wired live against
-the mainnet V0 round (currently round 2) via the backend (`/v1/leaderboard`,
-`/v1/player/:id`, plus the legacy `/v1/anonymity/:id` /
-`/v1/anonymity/preview` — these survive the V0 transition but the on-chain
-`PlayerJoined.owner` is now the canonical wallet ↔ player_id map). Sortable
-leaderboard, real-time client-side score ticking, disclosure preview all work.
+**Real-backend mode (`VITE_USE_REAL_BACKEND=1`):** the **full play loop** —
+join, disclose, hunt, snipe — is wired live against the mainnet V0 round via
+the backend. Reads (`/v1/leaderboard`, `/v1/player/:id`, `/v1/anonymity/:id`,
+`/v1/factory`) are issued with `fetch(..., { cache: "no-store" })` so polled
+state (leaderboard / player / anonymity) refreshes live rather than being
+served from the browser's HTTP cache. Sortable leaderboard, real-time
+client-side score ticking, disclosure preview, and the live `threshold`
+(sourced from the contract's `current_threshold`) in the top bar all work.
+`me.player_id` is `poseidon([secret])` (`computePlayerId`), and the player
+being hunted has its candidate cloud read from `/v1/anonymity/:id`.
 
-**Registration → on-chain join.** Clicking *Register* in real-backend mode:
+**Join → on-chain (wallet-in-proof).** Clicking *Register* in real-backend mode:
 
-1. Wallet signs the SNIP-12 typed message ("I register for this round") —
-   off-chain only, no Starknet tx.
-2. FE derives `secret = mask252(SHA-256(signature))` and
-   `player_id = poseidon(secret)`.
-3. FE POSTs `{secret}` to the backend's `POST /v1/join`. The backend uses its
-   **relayer creds** to sign Tx A (prove), POSTs to the SNIP-36 prover, then
-   signs Tx B (join) and submits to the gateway. Returns
-   `{player_id, tx_hash}`.
-4. FE flips to the `WaitingPanel` with the tx hash; the indexer picks up
-   `PlayerJoined` on the next poll and the new player appears on the
-   leaderboard.
+1. The FE generates a uniform **random 251-bit secret** locally and computes
+   `player_id = poseidon([secret])`.
+2. It builds a **SNIP-9 OutsideExecution typed-data** (v2 / SNIP-12 rev 1) whose
+   only inner call is `game.prove_join(secret)`, with the relayer as the
+   authorized `caller`. The typed data is built via starknet.js's canonical
+   `outsideExecution.getTypedData` so it's byte-identical to what Argent/Braavos
+   pre-validate (`src/lib/snip9.ts`).
+3. The wallet signs it (off-chain, no gas). The FE POSTs
+   `{wallet, outside_execution, signature}` to `POST /v1/join`; the backend wraps
+   it in a relayer outer invoke, runs the SNIP-36 prove + submit cycle, and
+   inside the wallet's `__execute_from_outside_v3` the inner `prove_join` sees
+   `get_caller_address() == user_wallet` — so the proof commits the **user's
+   wallet** as `player_owner`. Returns `{player_id, tx_hash}`.
+4. The secret is persisted to `localStorage` immediately (with a
+   `confirmed: false` flag) so a tab close / network hiccup mid-flight doesn't
+   lose the disclose key — but the disclosure screen is **not** shown until the
+   join confirms on-chain.
+5. The register flow is a state machine: `idle → signing → "proving
+   registration…" (joining) → "confirming on-chain…" (confirming) → ready`,
+   gated on polling `/v1/tx/:hash` to (pre)confirmation (PRE_CONFIRMED /
+   ACCEPTED_ON_L2 / L1). Only once the join is confirmed does the stored entry
+   flip to `confirmed: true` and the UI advance to the grid. A reverted join
+   surfaces the contract's assert string; a **"start over"** escape exists for
+   the never-confirming case. On reload, an unconfirmed stored entry re-verifies
+   on-chain before showing the grid (`useRegistration.ts`, `persistence.ts`).
 
-**V0 caveat: relayer becomes `player_owner`.** The contract sets
-`player_owner = get_caller_address()` at join. Because the backend's `/v1/join`
-signs Tx B with the relayer's key, **the relayer wallet is recorded as the
-on-chain points-recipient — not the connected user's wallet.** Fine for the
-single-operator demo where user == relayer; wrong for any multi-tenant
-deployment.
+**Disclose → on-chain.** The *Disclose N digits* button POSTs the secret +
+selected positions to `POST /v1/disclose`; the backend proves `prove_disclose`
+and submits `disclose_digits`. The UI shows "Proving disclosure…" → "Confirming
+on-chain…" with a Voyager tx link, polls `/v1/tx/:hash` to (pre)confirmation,
+then clears the selection and lets polling refresh the grid (disclosed digits
+turn red, score ticks up).
 
-**The V0-proper path (not wired):** the user's wallet signs a SNIP-9
-OutsideExecution payload wrapping the `join(player_id)` call (plus the
-proof_facts somehow attached to the inner call). The relayer broadcasts;
-inside the wallet's `__execute_from_outside_v3`, the inner call to
-`join` sees `get_caller_address() == user_wallet`. Wiring this needs:
-- SNIP-9 typed-data construction in the FE
-- A new backend endpoint that accepts the OutsideExecution + proof and
-  builds Tx B around it
-- Wallet support for SNIP-9 with attached proof_facts (the existing
-  `/v1/submit` only uses the SDK's `SelfPaySubmitter` which signs Tx B
-  with the relayer key directly — that path stays useful for demo).
+**Hunt + snipe → on-chain.** Clicking a candidate in the cloud runs the **exact
+on-chain preimage check locally** — `computePlayerId(candidate) === targetId` —
+so a miss never wastes a transaction. A hit shows *Snipe them*, which calls
+`POST /v1/identify` (relayer-submitted `identify_player(claimed_secret, target)`,
+no proof), polls the tx to confirmation, and the target is eliminated (the
+leaderboard poll reflects it). An already-eliminated target shows "That address
+has been taken out" and can't be re-sniped.
 
-- `Disclose` and `Snipe them` (identify_player) are not yet wired through
-  the backend; they show the payload but don't submit.
+**Read-only mode.** If a connected wallet matches a joined player's `owner` on
+the leaderboard but this browser holds no secret for them, the grid renders in
+read-only mode — you can watch your score and threshold pressure but can't
+disclose this round.
 
 ## Build
 

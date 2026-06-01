@@ -8,7 +8,7 @@
 // with `get_caller_address = user_wallet`. The SNIP-36 prover then commits
 // to (player_id, wallet) in the proof.
 
-import { hash, type TypedData } from "starknet";
+import { hash, outsideExecution, type TypedData } from "starknet";
 
 /**
  * Selector for an entrypoint name. Uses starknet.js's keccak-based helper
@@ -36,53 +36,35 @@ interface BuildArgs {
 }
 
 /**
- * Build the typed-data object you pass to `wallet.signMessage(...)`. The
- * shape matches Argent/Braavos's SNIP-9 v3 OutsideExecution validator
- * (`name: 'Account.execute_from_outside'`, `version: '2'`, `revision: '1'`).
+ * Build the typed-data object you pass to `wallet.signMessage(...)`.
+ *
+ * Delegates to starknet.js's canonical `outsideExecution.getTypedData` (SNIP-9
+ * v2 / SNIP-12 revision 1) rather than hand-rolling the shape. Wallets
+ * (Argent/Braavos) pre-validate a `signMessage` whose domain is
+ * `Account.execute_from_outside` against this exact schema before they'll
+ * sign; a hand-rolled version that drifts even slightly (e.g. `u128`
+ * timestamps emitted as quoted strings instead of numbers) is rejected with
+ * "invalid typed data for outside execution". Using the library builder keeps
+ * us byte-identical to what the wallet expects, and tracks future changes.
  */
 export function buildOutsideExecutionTypedData(args: BuildArgs): TypedData {
-  return {
-    domain: {
-      name: "Account.execute_from_outside",
-      version: "2",
-      chainId: args.chainId,
-      revision: "1",
+  return outsideExecution.getTypedData(
+    args.chainId,
+    {
+      caller: args.caller,
+      execute_after: args.executeAfter,
+      execute_before: args.executeBefore,
     },
-    primaryType: "OutsideExecution",
-    types: {
-      StarknetDomain: [
-        { name: "name", type: "shortstring" },
-        { name: "version", type: "shortstring" },
-        { name: "chainId", type: "shortstring" },
-        { name: "revision", type: "shortstring" },
-      ],
-      OutsideExecution: [
-        { name: "Caller", type: "ContractAddress" },
-        { name: "Nonce", type: "felt" },
-        { name: "Execute After", type: "u128" },
-        { name: "Execute Before", type: "u128" },
-        { name: "Calls", type: "Call*" },
-      ],
-      Call: [
-        { name: "To", type: "ContractAddress" },
-        { name: "Selector", type: "selector" },
-        { name: "Calldata", type: "felt*" },
-      ],
-    },
-    message: {
-      Caller: args.caller,
-      Nonce: args.nonce,
-      "Execute After": String(args.executeAfter),
-      "Execute Before": String(args.executeBefore),
-      Calls: [
-        {
-          To: args.gameContract,
-          Selector: selectorFromName("prove_join"),
-          Calldata: [args.secret],
-        },
-      ],
-    },
-  };
+    args.nonce,
+    [
+      {
+        contractAddress: args.gameContract,
+        entrypoint: "prove_join",
+        calldata: [args.secret],
+      },
+    ],
+    "2",
+  );
 }
 
 /** Wire-shape mirror of the backend's OutsideExecutionDto. */
