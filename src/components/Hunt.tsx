@@ -73,6 +73,9 @@ interface Props {
    * Used by "/" when no wallet is connected.
    */
   readOnly?: boolean;
+  /** Round being hunted in; passed through to the snipe so it targets the right
+   * round's game. */
+  round?: number;
 }
 
 type HuntState =
@@ -84,7 +87,7 @@ type HuntState =
   | { kind: "sniping"; address: string; txHash?: string }
   | { kind: "error"; address: string; message: string };
 
-export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false }: Props) {
+export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, round }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -136,7 +139,7 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
     setState({ kind: "sniping", address });
     void (async () => {
       try {
-        const res = await api.identify({ claimed_secret: address, target_player_id: targetId });
+        const res = await api.identify({ claimed_secret: address, target_player_id: targetId, round });
         setState({ kind: "sniping", address, txHash: res.tx_hash });
         const outcome = await pollTx(res.tx_hash);
         if (outcome.reverted) {

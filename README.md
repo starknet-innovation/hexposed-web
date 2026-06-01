@@ -14,14 +14,30 @@ against the [`hexposed-backend`][backend].
 > "bounded-roster" off-chain anonymity layer is **legacy** — V0 binds wallet ↔
 > player_id publicly on-chain via `PlayerJoined.owner`.
 
-## Layout
+## Routes
+
+Several rounds can be open at once, so the app is routed per round:
+
+| Route | Renders |
+|---|---|
+| `/` | **Rounds index** — a marketing hero + round cards grouped *Live now* (top), *Open for registration*, then *Past rounds*. Each card links to its round. |
+| `/:round` | The flow for that round's phase: **registration** (register / waiting-for-operator), **play** (the game grid below), or **ended** (final ranking, read-only). All reads/writes are round-scoped (`/v1/round/:n/*`, writes carry `round`). |
+| `/operator` | V0 factory operator console (start round, **start game**, close round, operator set). |
+
+The top bar shows the brand on its own line and one clickable line per **open**
+round — `Round N` (→ `/N`) · status (`● Registration` / `● Game live now`) ·
+`Players X/Y` in play (X alive / Y registered) · live threshold. Registrations
+are persisted per **(wallet, round)** so a player can hold one in every round
+they've joined; disconnecting returns to `/`.
+
+## Layout (a round's play view)
 
 ```
 ┌────────────────────────────────┬────────────┐
 │  PlayerInfo (you)              │            │
-│  full address grid, score,     │            │
-│  disclosure preview            │ Leaderboard│
-├────────────────────────────────┤            │
+│  full address grid, score,     │ Leaderboard│
+│  disclosure preview            │ player_id  │
+├────────────────────────────────┤ + wallet   │
 │  Hunt (opponents)              │            │
 │  player_id + candidate cloud   │            │
 │  identifying animation         │            │

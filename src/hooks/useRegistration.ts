@@ -216,7 +216,7 @@ export function useRegistration() {
         } else if (r.reverted) {
           // The join failed on-chain — drop the (doomed) stored entry so a
           // reload doesn't restore it, and let the user start over.
-          clearRegistration(walletAddress);
+          clearRegistration(walletAddress, roundNumber);
           setState({
             status: "confirming",
             data,
@@ -249,7 +249,14 @@ export function useRegistration() {
   const restoreFromStorage = useCallback(
     (walletAddress: string, factoryAddress: string, currentRound: number): boolean => {
       const found = findMatchingRegistration(walletAddress, factoryAddress, currentRound);
-      if (!found) return false;
+      if (!found) {
+        // No registration for this (wallet, round) — make sure we're showing
+        // the register prompt, resetting any state left over from a different
+        // round we navigated away from. Guarded so it doesn't loop or clobber
+        // an in-flight registration.
+        setState((s) => (s.status === "idle" ? s : { status: "idle", data: null, error: null }));
+        return false;
+      }
 
       const data: ReadyRegistration = {
         walletAddress: found.walletAddress,
@@ -286,7 +293,7 @@ export function useRegistration() {
           saveRegistration({ ...found, confirmed: true });
           setState({ status: "ready", data, error: null });
         } else if (r.reverted) {
-          clearRegistration(found.walletAddress);
+          clearRegistration(found.walletAddress, found.roundNumber);
           setState({
             status: "confirming",
             data,
@@ -305,9 +312,9 @@ export function useRegistration() {
     [],
   );
 
-  const clear = useCallback((walletAddress?: string) => {
+  const clear = useCallback((walletAddress?: string, roundNumber?: number) => {
     mockStore.clearPendingRegistration();
-    if (walletAddress) clearRegistration(walletAddress);
+    if (walletAddress && roundNumber !== undefined) clearRegistration(walletAddress, roundNumber);
     setState({ status: "idle", data: null, error: null });
   }, []);
 

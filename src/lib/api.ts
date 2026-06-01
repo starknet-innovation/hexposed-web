@@ -175,6 +175,8 @@ export interface JoinResponse {
 export interface DiscloseRequest {
   secret: string;
   positions: number[];
+  /** Round to disclose in; defaults to the active round when omitted. */
+  round?: number;
 }
 
 /** V0: `GET /v1/tx/:hash` — distilled tx status for the join-confirmation poll. */
@@ -218,6 +220,16 @@ export interface FactoryRound {
    * operator console shows "Start game" only when this is false (and the round
    * isn't ended). Optional because older backends don't populate it. */
   play_started?: boolean;
+  /** Registered players (REGISTRATION) / players still alive (PLAY). Optional —
+   * older backends omit it. */
+  active_player_count?: number;
+  /** Total players who ever joined this round (alive + eliminated). Optional. */
+  total_players?: number;
+  /** `game_info().start_timestamp` (0 in REGISTRATION) + epoch params, so the
+   * top bar can compute each open round's live threshold. Optional. */
+  start_timestamp?: number;
+  epoch_duration_seconds?: number;
+  threshold_growth_per_epoch?: number;
 }
 
 const realApi = {
@@ -228,6 +240,17 @@ const realApi = {
   anonymityPreview: (player_id: string, extra: [number, number][]) =>
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra }),
   roster: () => get<RosterDto>("/v1/roster"),
+  // ── Round-scoped reads (one round per route) ──────────────────────────────
+  gameRound: (round: number) => get<GameInfo>(`/v1/round/${round}`),
+  playerRound: (round: number, id: string) =>
+    get<PlayerDto>(`/v1/round/${round}/player/${id}`),
+  leaderboardRound: (round: number) =>
+    get<Leaderboard>(`/v1/round/${round}/leaderboard`),
+  anonymityRound: (round: number, id: string) =>
+    get<AnonymityDto>(`/v1/round/${round}/anonymity/${id}`),
+  anonymityPreviewRound: (round: number, player_id: string, extra: [number, number][]) =>
+    postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra, round }),
+  rosterRound: (round: number) => get<RosterDto>(`/v1/round/${round}/roster`),
   /**
    * V0 wallet-in-proof: posts the user-signed SNIP-9 OutsideExecution
    * wrapping `game.prove_join(secret)`. Backend wraps in a relayer outer
@@ -241,8 +264,8 @@ const realApi = {
   disclose: (req: DiscloseRequest) =>
     postJson<JoinResponse>("/v1/disclose", req),
   /** V0: snipe — `identify_player(claimed_secret, target)` (relayer-submitted,
-   * no proof). Returns `{tx_hash}`. */
-  identify: (req: { claimed_secret: string; target_player_id: string }) =>
+   * no proof). `round` defaults to the active round. Returns `{tx_hash}`. */
+  identify: (req: { claimed_secret: string; target_player_id: string; round?: number }) =>
     postJson<{ tx_hash: string }>("/v1/identify", req),
   /** V0: poll a tx's finality/execution status (join/disclose confirmation). */
   txStatus: (hash: string) => get<TxStatus>(`/v1/tx/${hash}`),

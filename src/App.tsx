@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Hunt } from "./components/Hunt";
 import type { TargetStats } from "./components/Hunt";
 import { Landing } from "./components/Landing";
 import { Leaderboard } from "./components/Leaderboard";
-import { OperatorConsole } from "./components/OperatorConsole";
 import { PlayerInfo } from "./components/PlayerInfo";
 import { RegisterPanel } from "./components/RegisterPanel";
 import { SetMe } from "./components/SetMe";
 import { SiteHeader } from "./components/SiteHeader";
+import type { HeaderRound } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
 import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
+import { roundDisplay } from "./lib/rounds";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
 import { useRegistration } from "./hooks/useRegistration";
@@ -24,21 +25,11 @@ import { mockStore } from "./mock/store";
 const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 function App() {
-  // Routes share the same App so the polling/game state survives navigation;
-  // the path only gates which body renders. "/" is the public landing/game
-  // view; "/operator" is the V0 factory operator console (separate page,
-  // returns early).
-  const { pathname } = useLocation();
-
-  // Operator console is its own page — short-circuit before we set up game
-  // polling, registration, leaderboard etc. (it has its own data flow).
-  if (pathname === "/operator") {
-    return (
-      <div className="min-h-screen w-full bg-bg text-ink flex flex-col">
-        <OperatorConsole />
-      </div>
-    );
-  }
+  // One round per route: `/:round`. Everything below is scoped to this round
+  // via the round-scoped backend endpoints, so several open rounds can be
+  // viewed/played in parallel.
+  const params = useParams();
+  const round = Number(params.round);
 
   const wallet = useWallet();
   const reg = useRegistration();
@@ -65,11 +56,17 @@ function App() {
   // Leaderboard polls first — it doesn't need `me`, but `me` derivation
   // depends on the round number it carries, so we declare it before the
   // me-dependent polls below.
-  const { data: lb, err: lbErr } = usePolling<LB>(() => api.leaderboard(), pollMs, [storeVersion]);
+  const { data: lb, err: lbErr } = usePolling<LB>(
+    () => api.leaderboardRound(round),
+    pollMs,
+    [round, storeVersion],
+  );
 
   const players = lb?.players ?? [];
   const game = lb?.game ?? null;
-  const currentRound = game?.round_number;
+  // This route's round is authoritative (the backend echoes it back as
+  // game.round_number for the round-scoped leaderboard).
+  const currentRound = round;
 
   // Factory polling — gives us the active game contract + relayer address +
   // factory address. Needed by the V0 wallet-in-proof register flow (the
@@ -77,9 +74,7 @@ function App() {
   // round's game). Cheaper poll than the leaderboard since the factory state
   // changes infrequently.
   const { data: factoryInfo } = usePolling<FactoryInfo>(() => api.factory(), 10_000, []);
-  const activeRound = factoryInfo?.rounds.find(
-    (r) => r.round_number === (currentRound ?? -1),
-  );
+  const activeRound = factoryInfo?.rounds.find((r) => r.round_number === round);
   const registerCtx = useMemo(() => {
     if (!factoryInfo || !activeRound || !factoryInfo.relayer_address) return null;
     return {
@@ -100,26 +95,21 @@ function App() {
   const isInOwnRound =
     isRegistered && currentRound !== undefined && reg.data!.roundNumber === currentRound;
 
-  // Drop a stale registration once the round number has advanced past it.
+  // V0: sync the displayed registration to THIS round's stored entry. Runs on
+  // mount and whenever the route's round (or wallet / factory) changes —
+  // registrations are keyed per (wallet, round), so navigating between rounds
+  // shows the right state (ready for a round you joined, register prompt for
+  // one you haven't). Skipped while a registration is mid-flight so it doesn't
+  // clobber an active sign/join.
+  const factoryAddr = factoryInfo?.address;
   useEffect(() => {
-    if (
-      reg.status === "ready" &&
-      reg.data !== null &&
-      currentRound !== undefined &&
-      reg.data.roundNumber < currentRound
-    ) {
-      reg.clear(wallet.address ?? undefined);
-    }
-  }, [reg, currentRound, wallet.address]);
-
-  // V0: hydrate from localStorage when the user opens the page on a
-  // registration that already exists. Idempotent; only runs once per
-  // (wallet, round) tuple.
-  useEffect(() => {
-    if (reg.status !== "idle") return;
-    if (!wallet.address || !factoryInfo || currentRound === undefined) return;
-    reg.restoreFromStorage(wallet.address, factoryInfo.address, currentRound);
-  }, [reg, wallet.address, factoryInfo, currentRound]);
+    if (!wallet.address || !factoryAddr || Number.isNaN(round)) return;
+    if (reg.status === "signing" || reg.status === "joining" || reg.status === "confirming") return;
+    reg.restoreFromStorage(wallet.address, factoryAddr, round);
+    // reg is intentionally omitted — restore is stable and re-running on every
+    // reg change would loop; we re-sync only when the round/wallet/factory move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [round, wallet.address, factoryAddr]);
 
   // V0 read-only mode: connected, the leaderboard shows a joined player whose
   // owner is our wallet, but we don't have its secret in this browser. They
@@ -156,22 +146,22 @@ function App() {
   }, [isInOwnRound, isReadOnly, onChainPlayer, reg.data, baseMe]);
 
   const { data: meState } = usePolling<PlayerDto>(
-    () => api.player(me.player_id),
+    () => api.playerRound(round, me.player_id),
     pollMs,
-    [me.player_id, storeVersion],
+    [round, me.player_id, storeVersion],
   );
   const { data: myAnon } = usePolling<AnonymityDto>(
-    () => api.anonymity(me.player_id),
+    () => api.anonymityRound(round, me.player_id),
     pollMs,
-    [me.player_id, storeVersion],
+    [round, me.player_id, storeVersion],
   );
   const { data: targetAnon } = usePolling<AnonymityDto>(
     () =>
       huntTargetId
-        ? api.anonymity(huntTargetId)
+        ? api.anonymityRound(round, huntTargetId)
         : Promise.resolve(null as unknown as AnonymityDto),
     pollMs,
-    [huntTargetId, storeVersion],
+    [round, huntTargetId, storeVersion],
   );
 
   // On "/" without a wallet, `me` is the mock-impersonated default (Alice) —
@@ -253,27 +243,86 @@ function App() {
   // optional (the mock omits it) — treat a missing value as "play started" so
   // mock mode behaves exactly as before.
   const inRegistration = game?.play_started === false;
+  const gameEnded = game?.game_ended === true;
   const registeredForCurrent = isInOwnRound || isReadOnly;
 
-  const showLanding = !wallet.address;
-  const showRegister = wallet.address !== null && !isRegistered && !isReadOnly && !isWaitingForRound;
+  // A finished round shows its final ranking (read-only) regardless of wallet.
+  const showFinalRanking = gameEnded;
+  const showLanding = !showFinalRanking && !wallet.address;
+  const showRegister =
+    !showFinalRanking && wallet.address !== null && !isRegistered && !isReadOnly && !isWaitingForRound;
   // Wait either for a future round (legacy) or for the operator to start the
   // current round we're registered in.
-  const showWaiting = isWaitingForRound || (registeredForCurrent && inRegistration);
-  const showGameGrid = registeredForCurrent && !inRegistration;
+  const showWaiting =
+    !showFinalRanking && (isWaitingForRound || (registeredForCurrent && inRegistration));
+  const showGameGrid = !showFinalRanking && registeredForCurrent && !inRegistration;
+
+  // Top-bar rounds: one line per OPEN round (not ended) from the factory. Each
+  // round's live threshold is computed client-side from its start_timestamp +
+  // epoch params so it ticks with `nowSec`. Falls back to a single line from
+  // the active game when the factory isn't available (e.g. mock mode).
+  const headerRounds = useMemo<HeaderRound[]>(() => {
+    const open = (factoryInfo?.rounds ?? []).filter((r) => !r.game_ended);
+    if (open.length > 0) {
+      return open
+        .map((r) => roundDisplay(r, nowSec))
+        .sort((a, b) => b.roundNumber - a.roundNumber)
+        .map((d) => ({
+          roundNumber: d.roundNumber,
+          phase: d.phase,
+          playerCount: d.playerCount,
+          totalPlayers: d.totalPlayers,
+          threshold: d.threshold,
+        }));
+    }
+    // Fallback: single line from this round's game (mock / factory unavailable).
+    if (game) {
+      return [
+        {
+          roundNumber: game.round_number ?? round,
+          phase: game.phase,
+          playerCount: game.active_player_count,
+          threshold: game.threshold,
+          roundEndsAt: game.round_ends_at,
+        },
+      ];
+    }
+    return [];
+  }, [factoryInfo, game, nowSec, round]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
-      <SiteHeader
-        threshold={game?.threshold}
-        roundNumber={game?.round_number}
-        roundEndsAt={game?.round_ends_at}
-        nowSec={nowSec}
-        phase={game?.phase}
-        wallet={wallet}
-      />
+      <SiteHeader rounds={headerRounds} nowSec={nowSec} wallet={wallet} />
 
-      {showGameGrid ? (
+      {showFinalRanking ? (
+        <main className="flex-1 overflow-auto px-6 py-8">
+          <div className="max-w-3xl mx-auto space-y-4 h-full flex flex-col">
+            <div className="bg-panel border border-edge rounded p-4 shrink-0">
+              <div className="flex items-baseline justify-between gap-3">
+                <h1 className="text-ink text-xl font-semibold tracking-widest uppercase">
+                  Round <span className="text-accent">{round}</span> — final ranking
+                </h1>
+                <Link to="/" className="text-accent text-xs uppercase tracking-widest underline underline-offset-2">
+                  ← all rounds
+                </Link>
+              </div>
+              <p className="text-muted text-sm mt-1">
+                This round has ended. Final scores below — frozen at elimination / round close.
+              </p>
+            </div>
+            <div className="bg-panel border border-edge rounded flex-1 min-h-0">
+              <Leaderboard
+                game={game}
+                players={players}
+                nowSec={nowSec}
+                meId={me.player_id}
+                selectedId={null}
+                onSelect={() => {}}
+              />
+            </div>
+          </div>
+        </main>
+      ) : showGameGrid ? (
         <div className="flex-1 grid grid-cols-[1fr_25%] grid-rows-[2fr_1fr] min-h-0">
           <div className="row-span-1 col-start-1 min-h-0 border-b border-edge">
             <PlayerInfo
@@ -284,6 +333,7 @@ function App() {
               myAnonymity={myAnon}
               nowSec={nowSec}
               myPlayerId={myPlayerId}
+              round={round}
               discloseSecret={isInOwnRound && reg.data ? reg.data.derivedAddress : null}
               onEditMe={() => setEditing(true)}
               readOnly={isReadOnly}
@@ -296,6 +346,7 @@ function App() {
               anonymity={huntTargetId ? targetAnon : null}
               meAddress={me.address}
               targetStats={targetStats}
+              round={round}
             />
           </div>
 
@@ -356,7 +407,7 @@ function App() {
                   joining={reg.status === "joining"}
                   confirming={reg.status === "confirming"}
                   joinTxHash={reg.data?.joinTxHash}
-                  onCancel={() => reg.clear(wallet.address ?? undefined)}
+                  onCancel={() => reg.clear(wallet.address ?? undefined, round)}
                   error={reg.error}
                   registrationPhase={inRegistration}
                 />
@@ -368,9 +419,13 @@ function App() {
                 <Hunt
                   targetId={huntTargetId}
                   anonymity={targetAnon}
-                  meAddress=""
+                  meAddress={me.address}
                   targetStats={targetStats}
-                  readOnly
+                  round={round}
+                  // Hunting is permissionless (the relayer submits the snipe), so
+                  // any connected wallet can hunt even without playing this round.
+                  // Only a disconnected visitor gets the read-only preview.
+                  readOnly={!wallet.address}
                 />
               </div>
             )}

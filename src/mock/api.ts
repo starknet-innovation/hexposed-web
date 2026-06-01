@@ -130,6 +130,27 @@ export const mockApi = {
     return { published: true, size: addrs.length, addresses: addrs };
   },
 
+  // Round-scoped mock methods ignore the round (mock has a single game) and
+  // delegate to the unscoped ones, so the round-route UI works in mock mode.
+  async gameRound(_round: number) {
+    return this.game();
+  },
+  async playerRound(_round: number, id: string) {
+    return this.player(id);
+  },
+  async leaderboardRound(_round: number) {
+    return this.leaderboard();
+  },
+  async anonymityRound(_round: number, id: string) {
+    return this.anonymity(id);
+  },
+  async anonymityPreviewRound(_round: number, player_id: string, extra: [number, number][]) {
+    return this.anonymityPreview(player_id, extra);
+  },
+  async rosterRound(_round: number) {
+    return this.roster();
+  },
+
   // Mock has no chain — accept the V0 join shape and return a fake tx
   // hash so the FE flow proceeds. We pull the secret from the inner call
   // to keep parity with the real backend's extraction.
@@ -166,21 +187,32 @@ export const mockApi = {
     };
   },
 
-  // Mock has no factory either — return a benign zero state.
+  // Mock has no real factory — synthesise a single round from the mock game so
+  // the rounds-index cards and `/:round` routing work in mock mode.
   async factory() {
+    const g = gameInfo();
     return {
       address: "0x0",
       operator_count: 0,
       operators: [] as string[],
-      round_count: 0,
-      rounds: [] as Array<{
-        round_number: number;
-        game: string;
-        points: string;
-        started_at: number;
-      }>,
+      round_count: 1,
+      rounds: [
+        {
+          round_number: g.round_number ?? 0,
+          game: "0xmockgame",
+          points: "0x0",
+          started_at: g.start_timestamp,
+          game_ended: g.game_ended,
+          play_started: true,
+          active_player_count: g.active_player_count,
+          start_timestamp: g.start_timestamp,
+          epoch_duration_seconds: g.epoch_duration_seconds,
+          threshold_growth_per_epoch: g.threshold_growth_per_epoch,
+        },
+      ],
       as_of_block: null,
-      synced: false,
+      synced: true,
+      relayer_address: "0xmockrelayer",
     };
   },
 };

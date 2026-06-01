@@ -1,61 +1,148 @@
 // Top-of-page site chrome (separate from the mock-mode AdminBar).
 //
-// Left:  game name + the live threshold counter.
-// Right: wallet connect / disconnect button driven by the `useWallet` hook
-//        (see src/hooks/useWallet.ts) per the starknet-js skill doc
-//        (https://github.com/keep-starknet-strange/starknet-agentic/tree/main/skills/starknet-js).
+// Row 1: the "Hexposed" brand (left) + wallet connect/disconnect (right).
+// Row 2+: one line per OPEN round — round number, phase status, player count,
+//         and (in play) the live threshold. Supports several concurrent rounds.
 //
 // Presentational only — App owns the wallet state via `useWallet()` so the
 // "/" route gate can branch on it; this component just renders + dispatches.
 
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { abbrev } from "../lib/hex";
 import type { WalletConn } from "../hooks/useWallet";
 
-interface Props {
-  /** Current threshold value, mirrored next to the game name. `undefined` while the first poll is pending. */
+/** One open round's display state, computed by App from `/v1/factory` (or the
+ * active-game fallback in mock mode). */
+export interface HeaderRound {
+  roundNumber: number;
+  /** `undefined` in mock (phase not served) — rendered without a status badge. */
+  phase?: "registration" | "play" | "ended";
+  /** Registered count (REGISTRATION) / alive count (PLAY). */
+  playerCount?: number;
+  /** Total players who ever joined (alive + eliminated). Denominator of
+   * "Players X/Y" in PLAY. */
+  totalPlayers?: number;
+  /** Live disclosure threshold; only shown in PLAY. */
   threshold?: number;
-  /** 1-based round counter shown next to the brand. `undefined` while the first poll is pending. */
-  roundNumber?: number;
-  /** Unix seconds at which the current round auto-restarts. `undefined` while polls bootstrap. */
+  /** Unix seconds at which the round ends (mock-only flavour). */
   roundEndsAt?: number;
+}
+
+interface Props {
+  /** Open rounds to display, one line each. Empty → "no open rounds". */
+  rounds: HeaderRound[];
   /** Fractional unix seconds, ticking every 250 ms. Drives the round-end countdown. */
   nowSec: number;
-  /** Lifecycle phase. When `"registration"` we show a badge instead of the
-   * threshold (which is meaningless until play starts). `undefined` in mock. */
-  phase?: "registration" | "play" | "ended";
   wallet: WalletConn;
 }
 
-export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, phase, wallet }: Props) {
+export function SiteHeader({ rounds, nowSec, wallet }: Props) {
   const { address, busy, connect, disconnect } = wallet;
+  const navigate = useNavigate();
+
+  // Disconnecting from a round page returns the user to the rounds directory.
+  const onDisconnect = async () => {
+    await disconnect();
+    navigate("/");
+  };
+
+  return (
+    <div className="bg-panel border-b border-edge px-4 py-2 text-sm">
+      {/* Row 1 — brand + wallet */}
+      <div className="flex items-center">
+        <Link
+          to="/"
+          className="text-ink font-semibold tracking-widest uppercase hover:text-accent transition-colors"
+          title="Back to game"
+        >
+          Hexposed
+        </Link>
+
+        <div className="flex-1" />
+
+        {address ? (
+          <div className="flex items-center gap-3">
+            <span className="text-success text-xs uppercase tracking-widest">● Connected</span>
+            <span className="font-mono text-xs text-muted" title={address}>
+              {abbrev(address)}
+            </span>
+            <button
+              onClick={() => void onDisconnect()}
+              disabled={busy}
+              className="px-3 py-1 border border-edge text-muted hover:text-ink hover:border-muted rounded text-xs uppercase tracking-widest disabled:opacity-50"
+            >
+              disconnect
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={connect}
+            disabled={busy}
+            className="px-4 py-1 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-50"
+          >
+            {busy ? "connecting…" : "connect"}
+          </button>
+        )}
+      </div>
+
+      {/* Row 2+ — one line per open round */}
+      <div className="mt-1.5 space-y-1">
+        {rounds.length === 0 ? (
+          <span className="text-muted text-xs italic">no open rounds</span>
+        ) : (
+          rounds.map((r) => <RoundLine key={r.roundNumber} round={r} nowSec={nowSec} />)
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RoundLine({ round, nowSec }: { round: HeaderRound; nowSec: number }) {
+  const { roundNumber, phase, playerCount, totalPlayers, threshold, roundEndsAt } = round;
   const secsToRoundEnd =
     roundEndsAt !== undefined ? Math.max(0, Math.ceil(roundEndsAt - nowSec)) : null;
 
   return (
-    <div className="bg-panel border-b border-edge px-4 py-2 flex items-center gap-6 text-sm">
+    <div className="flex items-center gap-6 text-sm">
       <Link
-        to="/"
-        className="text-ink font-semibold tracking-widest uppercase hover:text-accent transition-colors"
-        title="Back to game"
+        to={`/${roundNumber}`}
+        className="flex items-center gap-2 group"
+        title={`Go to round ${roundNumber}`}
       >
-        Hexposed
+        <span className="text-muted text-xs uppercase tracking-widest group-hover:text-accent">
+          Round
+        </span>
+        <span className="font-mono text-ink tabular-nums group-hover:text-accent underline underline-offset-2 decoration-edge group-hover:decoration-accent">
+          {roundNumber}
+        </span>
       </Link>
 
+      {phase === "registration" ? (
+        <span className="text-accent text-xs uppercase tracking-widest font-semibold">
+          ● Registration
+        </span>
+      ) : phase === "play" ? (
+        <span className="text-success text-xs uppercase tracking-widest font-semibold">
+          ● Game live now
+        </span>
+      ) : phase === "ended" ? (
+        <span className="text-muted text-xs uppercase tracking-widest">● Ended</span>
+      ) : null}
+
       <div className="flex items-center gap-2">
-        <span className="text-muted text-xs uppercase tracking-widest">Round</span>
+        <span className="text-muted text-xs uppercase tracking-widest">
+          {phase === "registration" ? "Registered" : "Players"}
+        </span>
         <span className="font-mono text-ink tabular-nums">
-          {roundNumber !== undefined ? roundNumber : "—"}
+          {playerCount === undefined
+            ? "—"
+            : phase === "play" && totalPlayers !== undefined
+              ? `${playerCount}/${totalPlayers}`
+              : playerCount}
         </span>
       </div>
 
-      {phase === "registration" ? (
-        <div className="flex items-center gap-2">
-          <span className="text-accent text-xs uppercase tracking-widest font-semibold">
-            ● Registration
-          </span>
-        </div>
-      ) : (
+      {phase !== "registration" && (
         <div className="flex items-center gap-2">
           <span className="text-muted text-xs uppercase tracking-widest">Threshold</span>
           <span className="font-mono text-ink tabular-nums">
@@ -66,35 +153,9 @@ export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, phase,
 
       {secsToRoundEnd !== null && (
         <div className="flex items-center gap-2">
-          <span className="text-muted text-xs uppercase tracking-widest">Round ends in</span>
+          <span className="text-muted text-xs uppercase tracking-widest">Ends in</span>
           <span className="font-mono text-ink tabular-nums">{fmtMMSS(secsToRoundEnd)}</span>
         </div>
-      )}
-
-      <div className="flex-1" />
-
-      {address ? (
-        <div className="flex items-center gap-3">
-          <span className="text-success text-xs uppercase tracking-widest">● Connected</span>
-          <span className="font-mono text-xs text-muted" title={address}>
-            {abbrev(address)}
-          </span>
-          <button
-            onClick={disconnect}
-            disabled={busy}
-            className="px-3 py-1 border border-edge text-muted hover:text-ink hover:border-muted rounded text-xs uppercase tracking-widest disabled:opacity-50"
-          >
-            disconnect
-          </button>
-        </div>
-      ) : (
-        <button
-          onClick={connect}
-          disabled={busy}
-          className="px-4 py-1 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-50"
-        >
-          {busy ? "connecting…" : "connect"}
-        </button>
       )}
     </div>
   );

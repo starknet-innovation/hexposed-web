@@ -6,6 +6,16 @@ import { liveScore, ratePerMin } from "../lib/score";
 type SortKey = "rank" | "player_id" | "points" | "rate";
 type SortDir = "asc" | "desc";
 
+/** True if `s` is a present, non-zero address (defensive against non-hex). */
+function nonZeroHex(s?: string | null): boolean {
+  if (!s) return false;
+  try {
+    return BigInt(s) !== 0n;
+  } catch {
+    return s.length > 0 && s !== "0x0";
+  }
+}
+
 interface Props {
   game: GameInfo | null;
   players: LeaderboardEntry[];
@@ -91,7 +101,7 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
               # {arrow("rank")}
             </Th>
             <Th onClick={() => onHeader("player_id")} sortable>
-              Player {arrow("player_id")}
+              Player / Wallet {arrow("player_id")}
             </Th>
             <Th onClick={() => onHeader("points")} sortable right>
               Points {arrow("points")}
@@ -121,8 +131,26 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
                 >
                   <td className="px-3 py-2 text-muted w-8">{i + 1}</td>
                   <td className="px-3 py-2 font-mono text-ink">
-                    <span className="block leading-none">{abbrev(p.player_id)}</span>
-                    {isMe && <span className="text-accent text-[10px] uppercase tracking-widest">you</span>}
+                    <span className="block leading-none" title={p.player_id}>
+                      {abbrev(p.player_id)}
+                    </span>
+                    {nonZeroHex(p.owner) ? (
+                      <span
+                        className="block leading-none text-muted text-[10px] mt-1"
+                        title={p.owner ?? undefined}
+                      >
+                        wallet {abbrev(p.owner ?? "")}
+                      </span>
+                    ) : (
+                      <span className="block leading-none text-muted/60 text-[10px] mt-1 italic">
+                        wallet —
+                      </span>
+                    )}
+                    {isMe && (
+                      <span className="block text-accent text-[10px] uppercase tracking-widest mt-0.5">
+                        you
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-2 text-right text-ink tabular-nums">
                     {fmtNum(p.displayScore)}

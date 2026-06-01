@@ -27,6 +27,9 @@ interface Props {
    * the Disclose button performs the real on-chain disclose via `/v1/disclose`.
    */
   discloseSecret?: string | null;
+  /** Round being played; threaded into disclose + anonymity-preview so they hit
+   * the right round's game. */
+  round?: number;
   onEditMe: () => void;
   /**
    * V0: connected wallet is joined on-chain but the disclose key (`secret`)
@@ -83,6 +86,7 @@ export function PlayerInfo({
   nowSec,
   myPlayerId,
   discloseSecret = null,
+  round,
   onEditMe,
   readOnly = false,
 }: Props) {
@@ -169,7 +173,10 @@ export function PlayerInfo({
     }
     setPreviewing(true);
     try {
-      const p = await api.anonymityPreview(me.player_id, extra);
+      const p =
+        round !== undefined && !Number.isNaN(round)
+          ? await api.anonymityPreviewRound(round, me.player_id, extra)
+          : await api.anonymityPreview(me.player_id, extra);
       setPreview(p);
     } catch (e) {
       console.error("preview failed", e);
@@ -190,7 +197,7 @@ export function PlayerInfo({
       setDiscloseState({ kind: "working", positions, phase: "proving" });
       void (async () => {
         try {
-          const res = await api.disclose({ secret: discloseSecret, positions });
+          const res = await api.disclose({ secret: discloseSecret, positions, round });
           setDiscloseState({ kind: "working", positions, phase: "confirming", txHash: res.tx_hash });
           const outcome = await pollDiscloseTx(res.tx_hash);
           if (outcome.reverted) {

@@ -510,6 +510,18 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
               <div className="text-xs font-mono text-muted truncate" title={r.points}>
                 points {r.points}
               </div>
+              <div className="text-xs font-mono">
+                <span className="text-muted">status </span>
+                {alreadyClosed ? (
+                  <span className="text-muted">ended</span>
+                ) : r.play_started === true ? (
+                  <span className="text-success">started — in play</span>
+                ) : r.play_started === false ? (
+                  <span className="text-accent">not started — registration open</span>
+                ) : (
+                  <span className="text-muted">unknown</span>
+                )}
+              </div>
               <div className="flex items-center justify-end gap-2 pt-1">
                 {ss.txHash && (
                   <a
