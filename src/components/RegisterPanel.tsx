@@ -23,6 +23,10 @@ interface Props {
   /** The submitted join tx hash, shown during `confirming` so the user can
    * track it on a block explorer. */
   joinTxHash?: string;
+  /** True when the round is in the REGISTRATION phase (operator hasn't started
+   * play). Shifts the copy from "you'll be playing in a couple of blocks" to
+   * "you'll join the lobby and wait for the operator to start". */
+  registrationPhase?: boolean;
   /** Abandon the current (e.g. never-confirming) registration and return to a
    * clean register state. Shown during `confirming`. */
   onCancel?: () => void;
@@ -41,6 +45,7 @@ export function RegisterPanel({
   joinTxHash,
   onCancel,
   error,
+  registrationPhase,
 }: Props) {
   const busy = signing || joining || confirming;
   return (
@@ -48,13 +53,26 @@ export function RegisterPanel({
       <div className="w-full max-w-2xl space-y-8">
         <header className="space-y-3">
           <h1 className="text-ink text-3xl font-semibold tracking-widest uppercase">
-            Round <span className="text-accent">{currentRound}</span> is open
+            Round <span className="text-accent">{currentRound}</span>{" "}
+            {registrationPhase ? "— registration open" : "is open"}
           </h1>
           <p className="text-muted leading-relaxed">
-            The join window for round{" "}
-            <span className="text-ink font-mono tabular-nums">{currentRound}</span> is still open.
-            Register now and the backend will land your <span className="text-ink">join</span>{" "}
-            transaction on-chain immediately — you'll be playing within a couple of blocks.
+            {registrationPhase ? (
+              <>
+                Round{" "}
+                <span className="text-ink font-mono tabular-nums">{currentRound}</span> is in its{" "}
+                <span className="text-ink">registration</span> phase. Register now and the backend
+                lands your <span className="text-ink">join</span> on-chain — then you'll wait in the
+                lobby until the operator starts the game. Disclosing opens once play begins.
+              </>
+            ) : (
+              <>
+                The join window for round{" "}
+                <span className="text-ink font-mono tabular-nums">{currentRound}</span> is still open.
+                Register now and the backend will land your <span className="text-ink">join</span>{" "}
+                transaction on-chain immediately — you'll be playing within a couple of blocks.
+              </>
+            )}
           </p>
         </header>
 

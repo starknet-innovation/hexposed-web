@@ -22,6 +22,17 @@ export interface GameInfo {
   k: string;               // u128 as string
   active_player_count: number;
   game_ended: boolean;
+  /**
+   * V0 registration phase: `false` while the game is in REGISTRATION (the
+   * operator hasn't started play yet). Optional because the mock doesn't set
+   * it — treat a missing value as "play started" so the mock behaves as before.
+   */
+  play_started?: boolean;
+  /**
+   * Lifecycle phase derived by the backend: `"registration" | "play" | "ended"`.
+   * Optional for the same reason as `play_started`.
+   */
+  phase?: "registration" | "play" | "ended";
   winner: string;
   /**
    * Current minimum required disclosure count. Optional because the real
@@ -203,6 +214,10 @@ export interface FactoryRound {
    * Set by the backend's factory poller from a `game_info().game_ended` read.
    * Optional because older backends don't populate it. */
   game_ended?: boolean;
+  /** V0 registration phase: `false` while the round is in REGISTRATION. The
+   * operator console shows "Start game" only when this is false (and the round
+   * isn't ended). Optional because older backends don't populate it. */
+  play_started?: boolean;
 }
 
 const realApi = {

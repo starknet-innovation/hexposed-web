@@ -21,10 +21,13 @@ interface Props {
   roundEndsAt?: number;
   /** Fractional unix seconds, ticking every 250 ms. Drives the round-end countdown. */
   nowSec: number;
+  /** Lifecycle phase. When `"registration"` we show a badge instead of the
+   * threshold (which is meaningless until play starts). `undefined` in mock. */
+  phase?: "registration" | "play" | "ended";
   wallet: WalletConn;
 }
 
-export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, wallet }: Props) {
+export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, phase, wallet }: Props) {
   const { address, busy, connect, disconnect } = wallet;
   const secsToRoundEnd =
     roundEndsAt !== undefined ? Math.max(0, Math.ceil(roundEndsAt - nowSec)) : null;
@@ -46,12 +49,20 @@ export function SiteHeader({ threshold, roundNumber, roundEndsAt, nowSec, wallet
         </span>
       </div>
 
-      <div className="flex items-center gap-2">
-        <span className="text-muted text-xs uppercase tracking-widest">Threshold</span>
-        <span className="font-mono text-ink tabular-nums">
-          {threshold !== undefined ? threshold : "—"}
-        </span>
-      </div>
+      {phase === "registration" ? (
+        <div className="flex items-center gap-2">
+          <span className="text-accent text-xs uppercase tracking-widest font-semibold">
+            ● Registration
+          </span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <span className="text-muted text-xs uppercase tracking-widest">Threshold</span>
+          <span className="font-mono text-ink tabular-nums">
+            {threshold !== undefined ? threshold : "—"}
+          </span>
+        </div>
+      )}
 
       {secsToRoundEnd !== null && (
         <div className="flex items-center gap-2">

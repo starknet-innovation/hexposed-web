@@ -247,16 +247,20 @@ function App() {
   //   - wallet, registered              → game grid (active)
   //   - wallet, waiting for round       → WaitingPanel
   //   - wallet, otherwise               → RegisterPanel
+  // V0 registration phase: the game is created in REGISTRATION and only enters
+  // PLAY when the operator triggers it. A player registered for the current
+  // round still can't disclose until then, so they wait. `play_started` is
+  // optional (the mock omits it) — treat a missing value as "play started" so
+  // mock mode behaves exactly as before.
+  const inRegistration = game?.play_started === false;
+  const registeredForCurrent = isInOwnRound || isReadOnly;
+
   const showLanding = !wallet.address;
   const showRegister = wallet.address !== null && !isRegistered && !isReadOnly && !isWaitingForRound;
-  const showWaiting = isWaitingForRound;
-  const showGameGrid = isInOwnRound || isReadOnly;
-
-  // Seconds until the registered round starts. We approximate it as the
-  // remaining round-end-time — at this scale a round always restarts at its
-  // boundary, so the next round starts at the current `roundEndsAt`.
-  const secsUntilNextRound =
-    game?.round_ends_at !== undefined ? Math.max(0, Math.ceil(game.round_ends_at - nowSec)) : null;
+  // Wait either for a future round (legacy) or for the operator to start the
+  // current round we're registered in.
+  const showWaiting = isWaitingForRound || (registeredForCurrent && inRegistration);
+  const showGameGrid = registeredForCurrent && !inRegistration;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
@@ -265,6 +269,7 @@ function App() {
         roundNumber={game?.round_number}
         roundEndsAt={game?.round_ends_at}
         nowSec={nowSec}
+        phase={game?.phase}
         wallet={wallet}
       />
 
@@ -333,12 +338,14 @@ function App() {
                 />
               ) : showWaiting ? (
                 <WaitingPanel
-                  registeredRound={reg.data!.roundNumber}
-                  derivedAddress={reg.data!.derivedAddress}
-                  walletAddress={reg.data!.walletAddress}
-                  secondsUntilStart={secsUntilNextRound}
-                  activePlayerCount={game?.active_player_count}
-                  joinTxHash={reg.data!.joinTxHash}
+                  registeredRound={reg.data?.roundNumber ?? currentRound ?? 0}
+                  derivedAddress={reg.data?.derivedAddress}
+                  walletAddress={reg.data?.walletAddress ?? wallet.address ?? undefined}
+                  registeredCount={game?.active_player_count}
+                  epochDurationSeconds={game?.epoch_duration_seconds}
+                  thresholdGrowthPerEpoch={game?.threshold_growth_per_epoch}
+                  k={game?.k}
+                  joinTxHash={reg.data?.joinTxHash}
                 />
               ) : showRegister ? (
                 <RegisterPanel
@@ -351,6 +358,7 @@ function App() {
                   joinTxHash={reg.data?.joinTxHash}
                   onCancel={() => reg.clear(wallet.address ?? undefined)}
                   error={reg.error}
+                  registrationPhase={inRegistration}
                 />
               ) : null}
             </div>

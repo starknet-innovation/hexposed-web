@@ -390,6 +390,41 @@ interface RoundListProps {
 
 function RoundList({ info, writesEnabled, account }: RoundListProps) {
   const [closeStates, setCloseStates] = useState<Record<number, InvokeState>>({});
+  const [startStates, setStartStates] = useState<Record<number, InvokeState>>({});
+
+  const onStart = useCallback(
+    async (round: number, gameAddr: string) => {
+      if (!account) return;
+      if (
+        !window.confirm(
+          `Start round ${round}?\n\nThis moves the game out of registration into play: it starts the threshold clock and generates the decoy roster. Players can still register while the threshold is 0, but they can now disclose and accrue points. This can't be undone.`,
+        )
+      ) {
+        return;
+      }
+      setStartStates((s) => ({
+        ...s,
+        [round]: { busy: true, txHash: null, error: null },
+      }));
+      try {
+        const tx = await invoke(account, gameAddr, "start_play", []);
+        setStartStates((s) => ({
+          ...s,
+          [round]: { busy: false, txHash: tx, error: null },
+        }));
+      } catch (e) {
+        setStartStates((s) => ({
+          ...s,
+          [round]: {
+            busy: false,
+            txHash: null,
+            error: e instanceof Error ? e.message : String(e),
+          },
+        }));
+      }
+    },
+    [account],
+  );
 
   const onClose = useCallback(
     async (round: number, gameAddr: string) => {
@@ -433,7 +468,12 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
       <ul className="text-sm space-y-2">
         {info?.rounds.map((r) => {
           const cs = closeStates[r.round_number] ?? idleInvoke;
+          const ss = startStates[r.round_number] ?? idleInvoke;
           const alreadyClosed = r.game_ended === true;
+          // A round is in registration when it exists, hasn't started play, and
+          // isn't closed. `play_started` is optional (older backends omit it) —
+          // only treat as registration when explicitly false.
+          const inRegistration = r.play_started === false && !alreadyClosed;
           return (
             <li
               key={r.round_number}
@@ -442,11 +482,19 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
               <div className="flex items-baseline justify-between gap-3">
                 <div className="flex items-baseline gap-3">
                   <span className="text-ink font-mono">Round {r.round_number}</span>
-                  {alreadyClosed && (
+                  {alreadyClosed ? (
                     <span className="text-muted text-xs uppercase tracking-widest">
                       closed
                     </span>
-                  )}
+                  ) : inRegistration ? (
+                    <span className="text-accent text-xs uppercase tracking-widest">
+                      registration
+                    </span>
+                  ) : r.play_started ? (
+                    <span className="text-success text-xs uppercase tracking-widest">
+                      in play
+                    </span>
+                  ) : null}
                 </div>
                 <span className="text-muted text-xs font-mono tabular-nums">
                   {new Date(r.started_at * 1000)
@@ -463,6 +511,36 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
                 points {r.points}
               </div>
               <div className="flex items-center justify-end gap-2 pt-1">
+                {ss.txHash && (
+                  <a
+                    href={`https://voyager.online/tx/${ss.txHash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-success text-xs font-mono"
+                    title={ss.txHash}
+                  >
+                    started: {abbrev(ss.txHash)} ↗
+                  </a>
+                )}
+                {ss.error && (
+                  <span className="text-danger text-xs font-mono" title={ss.error}>
+                    {ss.error.length > 60 ? ss.error.slice(0, 60) + "…" : ss.error}
+                  </span>
+                )}
+                {inRegistration && (
+                  <button
+                    onClick={() => void onStart(r.round_number, r.game)}
+                    disabled={!writesEnabled || ss.busy}
+                    className="px-3 py-1 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+                    title={
+                      !writesEnabled
+                        ? "Connect with an operator wallet to start the game"
+                        : "Move this round from registration into play (starts the clock, generates the roster)"
+                    }
+                  >
+                    {ss.busy ? "starting…" : "Start game"}
+                  </button>
+                )}
                 {cs.txHash && (
                   <a
                     href={`https://voyager.online/tx/${cs.txHash}`}
