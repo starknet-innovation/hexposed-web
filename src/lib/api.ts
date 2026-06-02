@@ -230,6 +230,8 @@ export interface FactoryRound {
   start_timestamp?: number;
   epoch_duration_seconds?: number;
   threshold_growth_per_epoch?: number;
+  /** Off-chain auto-start time (unix seconds) if the operator scheduled one. */
+  scheduled_start_at?: number;
 }
 
 const realApi = {
@@ -271,6 +273,19 @@ const realApi = {
   txStatus: (hash: string) => get<TxStatus>(`/v1/tx/${hash}`),
   /** V0: factory address + operator set + round list, for `/operator`. */
   factory: () => get<FactoryInfo>("/v1/factory"),
+  /** Off-chain auto-start schedule: round → unix start ts. */
+  schedule: () => get<Record<string, number>>("/v1/schedule"),
+  /** Operator-gated: set (or clear, with `start_at: null`) a round's auto-start
+   * time. `token` is the backend `OPERATOR_TOKEN` (Bearer). */
+  scheduleStart: (round: number, start_at: number | null, token: string) =>
+    fetch(`${BASE}/v1/admin/schedule-start`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ round, start_at }),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`schedule-start: HTTP ${r.status} ${await r.text()}`);
+      return r.json() as Promise<{ round: number; start_at: number | null; cleared: boolean }>;
+    }),
 };
 
 // Toggle: real backend (when VITE_USE_REAL_BACKEND=1) vs in-browser mock.

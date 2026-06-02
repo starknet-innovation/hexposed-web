@@ -22,7 +22,7 @@ Several rounds can be open at once, so the app is routed per round:
 |---|---|
 | `/` | **Rounds index** — a marketing hero + round cards grouped *Live now* (top), *Open for registration*, then *Past rounds*. Each card links to its round. |
 | `/:round` | The flow for that round's phase: **registration** (register / waiting-for-operator), **play** (the game grid below), or **ended** (final ranking, read-only). All reads/writes are round-scoped (`/v1/round/:n/*`, writes carry `round`). |
-| `/operator` | V0 factory operator console (start round, **start game**, close round, operator set). |
+| `/operator` | V0 factory operator console (start round, **start game**, close round, operator set). "Start a new round" has an optional **auto-start datetime** + operator-token field: the round is created on-chain now (REGISTRATION), and the backend operator calls `start_play()` at that time (off-chain schedule via `POST /v1/admin/schedule-start`). |
 
 The top bar shows the brand on its own line and one clickable line per **open**
 round — `Round N` (→ `/N`) · status (`● Registration` / `● Game live now`) ·

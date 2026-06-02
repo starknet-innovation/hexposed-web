@@ -215,4 +215,12 @@ export const mockApi = {
       relayer_address: "0xmockrelayer",
     };
   },
+
+  // Mock has no scheduler — return an empty schedule and accept (no-op) sets.
+  async schedule(): Promise<Record<string, number>> {
+    return {};
+  },
+  async scheduleStart(round: number, start_at: number | null, _token: string) {
+    return { round, start_at, cleared: start_at === null || start_at === 0 };
+  },
 };

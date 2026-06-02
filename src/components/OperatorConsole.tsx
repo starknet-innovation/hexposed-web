@@ -522,6 +522,11 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
                   <span className="text-muted">unknown</span>
                 )}
               </div>
+              {!alreadyClosed && r.play_started === false && r.scheduled_start_at && (
+                <div className="text-xs font-mono text-accent">
+                  auto-starts {new Date(r.scheduled_start_at * 1000).toLocaleString()}
+                </div>
+              )}
               <div className="flex items-center justify-end gap-2 pt-1">
                 {ss.txHash && (
                   <a
@@ -603,11 +608,23 @@ interface StartRoundFormProps {
   account: WalletAccount | null;
 }
 
+const OP_TOKEN_KEY = "hexposed.operator_token";
+
 function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
   const [epoch, setEpoch] = useState("1800");
   const [growth, setGrowth] = useState("1");
   const [k, setK] = useState("1");
+  // Optional off-chain auto-start: a datetime-local string. When set, the
+  // backend operator calls start_play() once it passes (no on-chain timer).
+  const [startAt, setStartAt] = useState("");
+  const [opToken, setOpToken] = useState(() => localStorage.getItem(OP_TOKEN_KEY) ?? "");
   const [state, setState] = useState<InvokeState>(idleInvoke);
+  const [schedMsg, setSchedMsg] = useState<string | null>(null);
+
+  const onTokenChange = (t: string) => {
+    setOpToken(t);
+    localStorage.setItem(OP_TOKEN_KEY, t);
+  };
 
   const onSubmit = useCallback(async () => {
     if (!account || !info) return;
@@ -622,7 +639,10 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
       setState({ busy: false, txHash: null, error: "Growth must be 0..63." });
       return;
     }
+    // The round about to be created gets the current round_count as its number.
+    const newRound = info.round_count;
     setState({ busy: true, txHash: null, error: null });
+    setSchedMsg(null);
     try {
       const tx = await invoke(account, info.address, "start_new_round", [
         e.toString(),
@@ -630,6 +650,25 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
         kk.toString(),
       ]);
       setState({ busy: false, txHash: tx, error: null });
+
+      // If an auto-start time was chosen, register it with the backend (the
+      // round was deployed in REGISTRATION; the backend operator starts it when
+      // the time passes). Nothing on-chain.
+      if (startAt) {
+        const ts = Math.floor(new Date(startAt).getTime() / 1000);
+        if (!Number.isFinite(ts) || ts <= 0) {
+          setSchedMsg("Invalid auto-start date — round created, no schedule set.");
+        } else if (!opToken) {
+          setSchedMsg("Round created, but set the operator token to schedule auto-start.");
+        } else {
+          try {
+            await api.scheduleStart(newRound, ts, opToken);
+            setSchedMsg(`Auto-start scheduled for round ${newRound} at ${new Date(ts * 1000).toLocaleString()}.`);
+          } catch (e2) {
+            setSchedMsg(`Round created, but scheduling failed: ${e2 instanceof Error ? e2.message : String(e2)}`);
+          }
+        }
+      }
     } catch (err) {
       setState({
         busy: false,
@@ -637,7 +676,7 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }, [account, info, epoch, growth, k]);
+  }, [account, info, epoch, growth, k, startAt, opToken]);
 
   return (
     <section className="bg-panel border border-edge rounded p-6 space-y-4">
@@ -662,6 +701,40 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
           disabled={!writesEnabled || state.busy}
         />
       </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block space-y-1">
+          <span className="block text-muted text-xs uppercase tracking-widest">
+            Auto-start at (optional)
+          </span>
+          <input
+            type="datetime-local"
+            value={startAt}
+            onChange={(ev) => setStartAt(ev.target.value)}
+            disabled={!writesEnabled || state.busy}
+            className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm focus:outline-none focus:border-accent disabled:opacity-50"
+          />
+          <span className="block text-muted text-[11px]">
+            Round is created now; the backend starts it at this time. Leave blank to start manually.
+          </span>
+        </label>
+        <label className="block space-y-1">
+          <span className="block text-muted text-xs uppercase tracking-widest">
+            Operator token
+          </span>
+          <input
+            type="password"
+            value={opToken}
+            onChange={(ev) => onTokenChange(ev.target.value)}
+            placeholder="OPERATOR_TOKEN"
+            className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm focus:outline-none focus:border-accent"
+          />
+          <span className="block text-muted text-[11px]">
+            Backend admin token (only needed to schedule auto-start). Saved locally.
+          </span>
+        </label>
+      </div>
+
       <div className="flex items-center gap-3">
         <button
           onClick={() => void onSubmit()}
@@ -688,6 +761,7 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
       {state.error && (
         <p className="text-danger text-xs font-mono">start_new_round: {state.error}</p>
       )}
+      {schedMsg && <p className="text-muted text-xs">{schedMsg}</p>}
     </section>
   );
 }
