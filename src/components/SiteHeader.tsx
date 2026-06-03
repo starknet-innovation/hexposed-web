@@ -7,8 +7,10 @@
 // Presentational only — App owns the wallet state via `useWallet()` so the
 // "/" route gate can branch on it; this component just renders + dispatches.
 
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { abbrev } from "../lib/hex";
+import { isMuted, setMuted } from "../lib/sounds";
 import type { WalletConn } from "../hooks/useWallet";
 
 /** One open round's display state, computed by App from `/v1/factory` (or the
@@ -39,6 +41,7 @@ interface Props {
 export function SiteHeader({ rounds, nowSec, wallet }: Props) {
   const { address, busy, connect, disconnect } = wallet;
   const navigate = useNavigate();
+  const [muted, setMutedState] = useState(isMuted());
 
   // Disconnecting from a round page returns the user to the rounds directory.
   const onDisconnect = async () => {
@@ -59,6 +62,19 @@ export function SiteHeader({ rounds, nowSec, wallet }: Props) {
         </Link>
 
         <div className="flex-1" />
+
+        <button
+          onClick={() => {
+            const m = !muted;
+            setMuted(m);
+            setMutedState(m);
+          }}
+          title={muted ? "Sounds off — click to enable" : "Sounds on — click to mute"}
+          aria-label={muted ? "Unmute sounds" : "Mute sounds"}
+          className="mr-3 px-2 py-1 border border-edge text-muted hover:text-ink hover:border-muted rounded text-sm leading-none"
+        >
+          {muted ? "🔇" : "🔊"}
+        </button>
 
         {address ? (
           <div className="flex items-center gap-3">

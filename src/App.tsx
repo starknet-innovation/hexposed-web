@@ -18,6 +18,8 @@ import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
 import { useRegistration } from "./hooks/useRegistration";
 import { useWallet } from "./hooks/useWallet";
+import { useGameSounds } from "./hooks/useGameSounds";
+import { initSoundUnlock } from "./lib/sounds";
 import { ratePerMin } from "./lib/score";
 import { mockStore } from "./mock/store";
 
@@ -64,6 +66,11 @@ function App() {
 
   const players = lb?.players ?? [];
   const game = lb?.game ?? null;
+
+  // Play a sound on each game event (register / disclose / snipe / overtake /
+  // game start / game end), detected by diffing successive leaderboard polls.
+  useEffect(() => initSoundUnlock(), []);
+  useGameSounds(players, game);
   // This route's round is authoritative (the backend echoes it back as
   // game.round_number for the round-scoped leaderboard).
   const currentRound = round;
