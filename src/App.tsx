@@ -76,11 +76,16 @@ function App() {
   const { data: factoryInfo } = usePolling<FactoryInfo>(() => api.factory(), 10_000, []);
   const activeRound = factoryInfo?.rounds.find((r) => r.round_number === round);
   const registerCtx = useMemo(() => {
-    if (!factoryInfo || !activeRound || !factoryInfo.relayer_address) return null;
+    if (!factoryInfo || !activeRound || !factoryInfo.relayer_address || !factoryInfo.prover_account)
+      return null;
     return {
       factoryAddress: factoryInfo.address,
       gameContract: activeRound.game,
       relayerAddress: factoryInfo.relayer_address,
+      // The SNIP-9 OutsideExecution `caller` must be the account that signs Tx A
+      // (the prover account), so the wallet's execute_from_outside_v2 caller
+      // check passes.
+      proverAccount: factoryInfo.prover_account,
       chainId: "SN_MAIN" as const, // backend pinning ensures the demo runs on mainnet.
     };
   }, [factoryInfo, activeRound]);

@@ -220,10 +220,12 @@ export interface FactoryInfo {
   rounds: FactoryRound[];
   as_of_block: number | null;
   synced: boolean;
-  /** V0: relayer wallet address; used as `caller` in the SNIP-9
-   * OutsideExecution payload at register time. Absent when no relayer
-   * is configured. */
+  /** V0: relayer wallet address (pays gas for the join Tx B). */
   relayer_address?: string;
+  /** Account that signs the virtual Tx A. The FE uses THIS as the SNIP-9
+   * OutsideExecution `caller` (exact-match caller check, accepted by every
+   * SNIP-9 wallet). Absent when no prover/relayer is configured. */
+  prover_account?: string;
 }
 
 export interface FactoryRound {
