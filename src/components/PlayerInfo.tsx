@@ -205,7 +205,24 @@ export function PlayerInfo({
           let txHash: string | null = null;
           while (Date.now() < deadline) {
             await sleep(2000);
-            const job = await api.discloseJob(enq.job_id);
+            let job;
+            try {
+              job = await api.discloseJob(enq.job_id);
+            } catch (err) {
+              // A 404 means the backend no longer knows this job — almost always
+              // because it restarted (jobs are in-memory). The disclosure may not
+              // have landed; surface a friendly retry hint instead of a raw 404,
+              // and let the grid polling reflect reality.
+              if (err instanceof Error && /\b404\b/.test(err.message)) {
+                setDiscloseState({
+                  kind: "error",
+                  message:
+                    "Couldn't confirm the disclose (the server restarted). If your digits don't update shortly, try again.",
+                });
+                return;
+              }
+              throw err;
+            }
             if (job.status === "done" && job.tx_hash) {
               txHash = job.tx_hash;
               break;
