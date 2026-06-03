@@ -197,9 +197,26 @@ export function PlayerInfo({
       setDiscloseState({ kind: "working", positions, phase: "proving" });
       void (async () => {
         try {
-          const res = await api.disclose({ secret: discloseSecret, positions, round });
-          setDiscloseState({ kind: "working", positions, phase: "confirming", txHash: res.tx_hash });
-          const outcome = await pollDiscloseTx(res.tx_hash);
+          // Enqueue: the backend proves (~1 min) + relays in the background; we
+          // poll the job rather than holding one long request open.
+          const enq = await api.disclose({ secret: discloseSecret, positions, round });
+          const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+          const deadline = Date.now() + 180_000;
+          let txHash: string | null = null;
+          while (Date.now() < deadline) {
+            await sleep(2000);
+            const job = await api.discloseJob(enq.job_id);
+            if (job.status === "done" && job.tx_hash) {
+              txHash = job.tx_hash;
+              break;
+            }
+            if (job.status === "failed") throw new Error(job.error ?? "disclose failed");
+            // else "proving" / "submitting" → keep waiting (phase stays "proving").
+          }
+          if (!txHash) throw new Error("disclose timed out");
+          void api.poke(); // nudge the indexer so the reddened digits show fast
+          setDiscloseState({ kind: "working", positions, phase: "confirming", txHash });
+          const outcome = await pollDiscloseTx(txHash);
           if (outcome.reverted) {
             setDiscloseState({
               kind: "error",

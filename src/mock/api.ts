@@ -166,9 +166,12 @@ export const mockApi = {
   },
 
   // Mock disclose isn't used (mock mode applies disclosures via mockStore in
-  // PlayerInfo directly), but the method must exist to match the real surface.
+  // PlayerInfo directly), but the methods must exist to match the real surface.
   async disclose(req: { secret: string; positions: number[] }) {
-    return { player_id: req.secret, tx_hash: "0xmock" };
+    return { job_id: "mock", player_id: req.secret };
+  },
+  async discloseJob(_id: string) {
+    return { job_id: "mock", status: "done", player_id: "0xmock", tx_hash: "0xmock" };
   },
 
   // Mock identify isn't used (mock mode eliminates via mockStore in Hunt).
@@ -186,6 +189,8 @@ export const mockApi = {
       reverted: false,
     };
   },
+  // No backend in mock mode — the store mutates instantly, so this is a no-op.
+  async poke() {},
 
   // Mock has no real factory — synthesise a single round from the mock game so
   // the rounds-index cards and `/:round` routing work in mock mode.

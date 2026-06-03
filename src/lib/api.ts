@@ -179,6 +179,25 @@ export interface DiscloseRequest {
   round?: number;
 }
 
+/** `POST /v1/disclose` enqueues a job and returns its id (proving + relaying
+ * happen in the background). Poll `discloseJob(id)` for the result. */
+export interface DiscloseEnqueued {
+  job_id: string;
+  player_id: string;
+}
+
+/** `GET /v1/disclose/jobs/:id` — status of an enqueued disclose. */
+export interface DiscloseJob {
+  job_id: string;
+  /** "proving" | "submitting" | "done" | "failed". */
+  status: string;
+  player_id: string;
+  /** Tx B hash, set when status === "done". */
+  tx_hash?: string;
+  /** Set when status === "failed". */
+  error?: string;
+}
+
 /** V0: `GET /v1/tx/:hash` — distilled tx status for the join-confirmation poll. */
 export interface TxStatus {
   finality_status: string | null;
@@ -261,14 +280,22 @@ const realApi = {
    */
   joinOnChain: (req: JoinRequest) =>
     postJson<JoinResponse>("/v1/join", req),
-  /** V0: disclose nibbles at `positions` (backend proves + submits). Returns
-   * the same `{player_id, tx_hash}` shape as join. */
+  /** V0: enqueue a disclose (backend proves + relays in the background).
+   * Returns `{job_id}` — poll `discloseJob` for the result. */
   disclose: (req: DiscloseRequest) =>
-    postJson<JoinResponse>("/v1/disclose", req),
+    postJson<DiscloseEnqueued>("/v1/disclose", req),
+  /** Poll an enqueued disclose job's status. */
+  discloseJob: (id: string) =>
+    get<DiscloseJob>(`/v1/disclose/jobs/${id}`),
   /** V0: snipe — `identify_player(claimed_secret, target)` (relayer-submitted,
    * no proof). `round` defaults to the active round. Returns `{tx_hash}`. */
   identify: (req: { claimed_secret: string; target_player_id: string; round?: number }) =>
     postJson<{ tx_hash: string }>("/v1/identify", req),
+  /** Nudge the backend indexer to poll immediately — call right after a write tx
+   * returns a hash so its on-chain effect surfaces in a couple seconds instead of
+   * at the next indexer interval. Best-effort, fire-and-forget. */
+  poke: (): Promise<void> =>
+    fetch(`${BASE}/v1/poke`, { method: "POST" }).then(() => {}).catch(() => {}),
   /** V0: poll a tx's finality/execution status (join/disclose confirmation). */
   txStatus: (hash: string) => get<TxStatus>(`/v1/tx/${hash}`),
   /** V0: factory address + operator set + round list, for `/operator`. */

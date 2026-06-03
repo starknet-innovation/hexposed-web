@@ -46,6 +46,13 @@ const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) =
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** SNIP-9 'ANY_CALLER' sentinel — lets any account submit the OutsideExecution.
+ * We use it so the backend's dedicated *prover account* (separate from the
+ * relayer) can be the Tx-A sender, decoupling Tx-A's nonce from the relayer's
+ * broadcast nonce. The proof still commits to (player_id, wallet) — the inner
+ * prove_join's caller is the wallet regardless of the outer submitter. */
+const ANY_CALLER = "0x414e595f43414c4c4552";
+
 /** How long to wait for the join tx to (pre)confirm before giving up. */
 const CONFIRM_TIMEOUT_MS = 120_000;
 const CONFIRM_POLL_MS = 2_000;
@@ -142,7 +149,7 @@ export function useRegistration() {
         const executeAfter = now - 60; // tolerate small clock drift
         const executeBefore = now + 600; // 10 min window
         const typedData = buildOutsideExecutionTypedData({
-          caller: ctx.relayerAddress,
+          caller: ANY_CALLER,
           nonce,
           executeAfter,
           executeBefore,
@@ -175,7 +182,7 @@ export function useRegistration() {
         const result = await api.joinOnChain({
           wallet: walletAddress,
           outside_execution: outsideExecutionToWire({
-            caller: ctx.relayerAddress,
+            caller: ANY_CALLER,
             nonce,
             executeAfter,
             executeBefore,
@@ -185,6 +192,7 @@ export function useRegistration() {
           }),
           signature,
         });
+        void api.poke(); // nudge the indexer so the new player shows fast
         saveRegistration({ ...stored, joinTxHash: result.tx_hash });
 
         const data: ReadyRegistration = {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { WalletAccount } from "starknet";
 import { api } from "../lib/api";
 import type { AnonymityDto } from "../lib/api";
 import { abbrev, addressNibbles, fmtNum } from "../lib/hex";
@@ -76,6 +77,12 @@ interface Props {
   /** Round being hunted in; passed through to the snipe so it targets the right
    * round's game. */
   round?: number;
+  /** Connected wallet account — the snipe (`identify_player`) is broadcast from
+   * the user's own wallet (permissionless, no proof), so it never touches our
+   * relayer. Null when no wallet is connected. */
+  account: WalletAccount | null;
+  /** The hunted round's game contract (snipe target). */
+  gameContract: string;
 }
 
 type HuntState =
@@ -87,7 +94,7 @@ type HuntState =
   | { kind: "sniping"; address: string; txHash?: string }
   | { kind: "error"; address: string; message: string };
 
-export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, round }: Props) {
+export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, account, gameContract }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -133,15 +140,26 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
       return;
     }
 
-    // Real mode: relayer submits identify_player(claimed_secret, target); we
-    // poll the tx. On success the target is eliminated and the leaderboard
-    // poll reflects it.
+    // Real mode: the snipe is permissionless (no proof), so it's broadcast from
+    // the user's OWN wallet — `identify_player(claimed_secret, target)` — never
+    // touching our relayer. We poll the tx; the leaderboard poll reflects the
+    // elimination.
+    if (!account || !gameContract) {
+      setState({ kind: "error", address, message: "Connect a wallet to snipe." });
+      return;
+    }
     setState({ kind: "sniping", address });
     void (async () => {
       try {
-        const res = await api.identify({ claimed_secret: address, target_player_id: targetId, round });
-        setState({ kind: "sniping", address, txHash: res.tx_hash });
-        const outcome = await pollTx(res.tx_hash);
+        const res = (await account.execute({
+          contractAddress: gameContract,
+          entrypoint: "identify_player",
+          calldata: [address, targetId],
+        })) as { transaction_hash: string };
+        const txHash = res.transaction_hash;
+        void api.poke(); // nudge the indexer so "taken out" shows fast
+        setState({ kind: "sniping", address, txHash });
+        const outcome = await pollTx(txHash);
         if (outcome.reverted) {
           setState({ kind: "error", address, message: `Snipe reverted on-chain: ${shortReason(outcome.reason)}.` });
           return;

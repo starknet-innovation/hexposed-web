@@ -347,6 +347,8 @@ function App() {
               meAddress={me.address}
               targetStats={targetStats}
               round={round}
+              account={wallet.account}
+              gameContract={activeRound?.game ?? ""}
             />
           </div>
 
@@ -422,9 +424,12 @@ function App() {
                   meAddress={me.address}
                   targetStats={targetStats}
                   round={round}
-                  // Hunting is permissionless (the relayer submits the snipe), so
-                  // any connected wallet can hunt even without playing this round.
-                  // Only a disconnected visitor gets the read-only preview.
+                  account={wallet.account}
+                  gameContract={activeRound?.game ?? ""}
+                  // Hunting is permissionless (the snipe is broadcast from the
+                  // user's own wallet), so any connected wallet can hunt even
+                  // without playing this round. A disconnected visitor gets the
+                  // read-only preview.
                   readOnly={!wallet.address}
                 />
               </div>
