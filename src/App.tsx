@@ -11,6 +11,7 @@ import { SiteHeader } from "./components/SiteHeader";
 import type { HeaderRound } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
+import { detectDinner } from "./lib/dinner";
 import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { roundDisplay } from "./lib/rounds";
@@ -36,6 +37,27 @@ function App() {
   const wallet = useWallet();
   const reg = useRegistration();
   const storeVersion = useMockVersion();
+
+  // Local proving companion (dinner) detection — real mode only. When it's
+  // running and ready, the player may opt to prove their join on their own
+  // machine (prepare → local prove → submit) instead of on the backend.
+  const [dinner, setDinner] = useState<{
+    baseUrl: string;
+    version?: string;
+    prover?: string;
+    ready: boolean;
+  } | null>(null);
+  const [useLocalProving, setUseLocalProving] = useState(false);
+  useEffect(() => {
+    if (!USE_REAL) return;
+    let live = true;
+    void detectDinner().then((d) => {
+      if (live) setDinner(d);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Base `me` follows the AdminBar's impersonation in mock mode and
   // localStorage in real mode. When the wallet user is actively in their
@@ -212,7 +234,16 @@ function App() {
     // V0 wallet-in-proof: generate a random secret locally, sign the SNIP-9
     // OutsideExecution wrapping prove_join(secret), POST to backend. Backend
     // wraps in relayer outer + lands Tx B; player_owner = your wallet.
-    void reg.register(wallet.account, wallet.address, currentRound, registerCtx);
+    // If the player opted to prove locally (and dinner is ready), the proof is
+    // generated on their machine instead — see useRegistration's localProving.
+    const localProving =
+      useLocalProving && dinner?.ready
+        ? { baseUrl: dinner.baseUrl, network: "mainnet" }
+        : undefined;
+    void reg.register(wallet.account, wallet.address, currentRound, {
+      ...registerCtx,
+      localProving,
+    });
   };
 
   // Stats for the player being hunted — disclosed-digit count, points/min, and
@@ -417,13 +448,25 @@ function App() {
                   currentRound={currentRound ?? 0}
                   nextRound={currentRound ?? 0}
                   onRegister={onRegisterClick}
-                  signing={reg.status === "signing" || reg.status === "joining"}
+                  signing={
+                    reg.status === "signing" ||
+                    reg.status === "proving" ||
+                    reg.status === "joining"
+                  }
+                  proving={reg.status === "proving"}
+                  proveDetail={reg.proveDetail}
                   joining={reg.status === "joining"}
                   confirming={reg.status === "confirming"}
                   joinTxHash={reg.data?.joinTxHash}
                   onCancel={() => reg.clear(wallet.address ?? undefined, round)}
                   error={reg.error}
                   registrationPhase={inRegistration}
+                  localProvingAvailable={!!dinner}
+                  localProvingReady={dinner?.ready ?? false}
+                  localProvingVersion={dinner?.version}
+                  localProvingMock={dinner?.prover === "mock"}
+                  useLocalProving={useLocalProving}
+                  onToggleLocalProving={setUseLocalProving}
                 />
               ) : null}
             </div>

@@ -170,6 +170,28 @@ export interface JoinResponse {
   tx_hash: string;
 }
 
+/**
+ * Local-proving split — response from `POST /v1/join/prepare`. The backend
+ * signs a virtual Tx A (with its relayer/prover key) and returns it for the
+ * client to prove **on its own machine** (via the dinner companion). No key
+ * material is in here: Tx A is zero-fee and never broadcast.
+ */
+export interface PreparedJoin {
+  /** Signed invoke-v3 Tx A — feed to dinner's `/v1/prove` as `payload.transaction`. */
+  transaction: unknown;
+  /** Reference block to prove against (`payload.block_number`). */
+  block_number: number;
+  /** player_id derived from the secret (echo). */
+  player_id: string;
+  /** Expected `proof_facts[8]` = hash([player_id, wallet]); re-checked at submit. */
+  expected_fact: string;
+}
+
+/** Body of `POST /v1/join/submit`: the join request plus the locally-made proof. */
+export interface JoinSubmitRequest extends JoinRequest {
+  proof: { proof: string; proof_facts: string[] };
+}
+
 /** V0: `POST /v1/disclose` — reveal nibbles at `positions`. Backend derives the
  * values from the secret, proves `prove_disclose`, and submits `disclose_digits`. */
 export interface DiscloseRequest {
@@ -282,6 +304,14 @@ const realApi = {
    */
   joinOnChain: (req: JoinRequest) =>
     postJson<JoinResponse>("/v1/join", req),
+  /** Local-proving split, step 1: ask the backend to sign a virtual Tx A for the
+   * client to prove locally (via dinner). Returns the signed tx + reference block. */
+  joinPrepare: (req: JoinRequest) =>
+    postJson<PreparedJoin>("/v1/join/prepare", req),
+  /** Local-proving split, step 2: hand the locally-generated proof back; the
+   * backend verifies it commits to (player_id, wallet) and relays Tx B. */
+  joinSubmit: (req: JoinSubmitRequest) =>
+    postJson<JoinResponse>("/v1/join/submit", req),
   /** V0: enqueue a disclose (backend proves + relays in the background).
    * Returns `{job_id}` — poll `discloseJob` for the result. */
   disclose: (req: DiscloseRequest) =>

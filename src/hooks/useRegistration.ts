@@ -25,6 +25,7 @@
 import { useCallback, useState } from "react";
 import { hash, type WalletAccount } from "starknet";
 import { api } from "../lib/api";
+import { proveLocally } from "../lib/dinner";
 import { computePlayerId } from "../lib/poseidon";
 import {
   clearRegistration,
@@ -67,12 +68,14 @@ interface ReadyRegistration {
   joinTxHash?: string;
 }
 
-type Status = "idle" | "signing" | "joining" | "confirming" | "ready";
+type Status = "idle" | "signing" | "proving" | "joining" | "confirming" | "ready";
 
 interface State {
   status: Status;
   data: ReadyRegistration | null;
   error: string | null;
+  /** Sub-status detail while `proving` locally (dinner's job status). */
+  proveDetail?: string;
 }
 
 interface RegisterContext {
@@ -87,6 +90,10 @@ interface RegisterContext {
   proverAccount: string;
   /** Chain id short-string, e.g. `"SN_MAIN"`. */
   chainId: string;
+  /** When set, prove on the user's own machine via the dinner companion at this
+   * base URL (prepare → local prove → submit) instead of having the backend
+   * prove. `network` is the dinner network key (`"mainnet"` | `"testnet"`). */
+  localProving?: { baseUrl: string; network: string };
 }
 
 /**
@@ -174,21 +181,56 @@ export function useRegistration() {
         };
         saveRegistration(stored);
 
-        // (5) POST to backend (relayer prove + submit Tx B).
-        setState({ status: "joining", data: null, error: null });
-        const result = await api.joinOnChain({
-          wallet: walletAddress,
-          outside_execution: outsideExecutionToWire({
-            caller: ctx.proverAccount,
-            nonce,
-            executeAfter,
-            executeBefore,
-            gameContract: ctx.gameContract,
-            secret,
-            chainId: ctx.chainId,
-          }),
-          signature,
+        // (5) Prove + submit Tx B. Two paths:
+        //   • backend-prove (default): one POST /v1/join — the backend proves
+        //     Tx A and relays Tx B.
+        //   • local-prove (ctx.localProving): POST /v1/join/prepare to get a
+        //     signed virtual Tx A, prove it on the user's own machine via the
+        //     dinner companion, then POST /v1/join/submit with the proof. The
+        //     proof is generated on the laptop; only it (never a key) leaves.
+        const oeWire = outsideExecutionToWire({
+          caller: ctx.proverAccount,
+          nonce,
+          executeAfter,
+          executeBefore,
+          gameContract: ctx.gameContract,
+          secret,
+          chainId: ctx.chainId,
         });
+        let result: { player_id: string; tx_hash: string };
+        if (ctx.localProving) {
+          const prepared = await api.joinPrepare({
+            wallet: walletAddress,
+            outside_execution: oeWire,
+            signature,
+          });
+          setState({ status: "proving", data: null, error: null, proveDetail: "starting" });
+          const proof = await proveLocally({
+            baseUrl: ctx.localProving.baseUrl,
+            network: ctx.localProving.network,
+            transaction: prepared.transaction,
+            blockNumber: prepared.block_number,
+            label: `hexposed:join round ${roundNumber}`,
+            onProgress: (s) =>
+              setState((st) =>
+                st.status === "proving" ? { ...st, proveDetail: s } : st,
+              ),
+          });
+          setState({ status: "joining", data: null, error: null });
+          result = await api.joinSubmit({
+            wallet: walletAddress,
+            outside_execution: oeWire,
+            signature,
+            proof,
+          });
+        } else {
+          setState({ status: "joining", data: null, error: null });
+          result = await api.joinOnChain({
+            wallet: walletAddress,
+            outside_execution: oeWire,
+            signature,
+          });
+        }
         void api.poke(); // nudge the indexer so the new player shows fast
         saveRegistration({ ...stored, joinTxHash: result.tx_hash });
 

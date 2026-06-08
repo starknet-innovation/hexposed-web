@@ -165,6 +165,23 @@ export const mockApi = {
     return { player_id: secret, tx_hash: "0xmock" };
   },
 
+  // Local-proving split. Mock mode has no real chain or dinner companion, so
+  // these just exist to match the real surface; the local-prove path isn't
+  // exercised in mock mode (detection only runs against the real backend).
+  async joinPrepare(req: { outside_execution: { calls: Array<{ calldata: string[] }> } }) {
+    const secret = req.outside_execution.calls[0]?.calldata[0] ?? "0x0";
+    return {
+      transaction: {},
+      block_number: 0,
+      player_id: secret,
+      expected_fact: "0x0",
+    };
+  },
+  async joinSubmit(req: { outside_execution: { calls: Array<{ calldata: string[] }> } }) {
+    const secret = req.outside_execution.calls[0]?.calldata[0] ?? "0x0";
+    return { player_id: secret, tx_hash: "0xmock" };
+  },
+
   // Mock disclose isn't used (mock mode applies disclosures via mockStore in
   // PlayerInfo directly), but the methods must exist to match the real surface.
   async disclose(req: { secret: string; positions: number[] }) {

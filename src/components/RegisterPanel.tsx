@@ -13,6 +13,11 @@ interface Props {
   onRegister: () => void;
   /** Disables the button while a signing OR on-chain join is in flight. */
   signing: boolean;
+  /** True while the proof is being generated **on the user's own machine** (the
+   * local-proving path). Shifts button copy to "proving on your laptop…". */
+  proving?: boolean;
+  /** dinner's job sub-status while `proving` (e.g. "queued" → "proving"). */
+  proveDetail?: string;
   /** True between the SNIP-9 sign succeeding and the relayer's /v1/join
    * returning a tx hash — i.e. while the proof is being generated. Shifts
    * button copy to "proving registration…". */
@@ -33,6 +38,18 @@ interface Props {
   /** Last attempt's message: a sign/submit failure, or (during `confirming`)
    * an on-chain-confirmation timeout note. */
   error: string | null;
+  /** A dinner local-proving companion answered `/health` (running). */
+  localProvingAvailable?: boolean;
+  /** dinner is present AND has a real prover configured (ready to prove). */
+  localProvingReady?: boolean;
+  /** dinner's version, for the hint line. */
+  localProvingVersion?: string;
+  /** dinner is in mock-prover mode — proofs won't verify on-chain. */
+  localProvingMock?: boolean;
+  /** Whether the user opted to prove locally. */
+  useLocalProving?: boolean;
+  /** Toggle the local-proving opt-in. */
+  onToggleLocalProving?: (v: boolean) => void;
 }
 
 export function RegisterPanel({
@@ -40,14 +57,22 @@ export function RegisterPanel({
   nextRound,
   onRegister,
   signing,
+  proving,
+  proveDetail,
   joining,
   confirming,
   joinTxHash,
   onCancel,
   error,
   registrationPhase,
+  localProvingAvailable,
+  localProvingReady,
+  localProvingVersion,
+  localProvingMock,
+  useLocalProving,
+  onToggleLocalProving,
 }: Props) {
-  const busy = signing || joining || confirming;
+  const busy = signing || proving || joining || confirming;
   return (
     <main className="h-full overflow-auto px-6 py-12 flex justify-center">
       <div className="w-full max-w-2xl space-y-8">
@@ -99,6 +124,43 @@ export function RegisterPanel({
           </ol>
         </section>
 
+        {localProvingAvailable && (
+          <section className="bg-panel border border-edge rounded p-4 space-y-2">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!useLocalProving}
+                disabled={busy || !localProvingReady}
+                onChange={(e) => onToggleLocalProving?.(e.target.checked)}
+                className="mt-1 accent-accent"
+              />
+              <span className="text-sm leading-relaxed">
+                <span className="text-ink uppercase tracking-widest text-xs">
+                  Prove on my laptop
+                </span>
+                <span className="text-muted block">
+                  Generate the join proof locally via your{" "}
+                  <span className="text-ink">dinner</span> companion
+                  {localProvingVersion ? ` (v${localProvingVersion})` : ""} — the proof never
+                  leaves your machine. Takes a few minutes instead of seconds.
+                </span>
+              </span>
+            </label>
+            {!localProvingReady && (
+              <p className="text-muted text-xs font-mono">
+                dinner is running but has no prover configured — open it and set a mainnet
+                RPC + prover, then reload.
+              </p>
+            )}
+            {localProvingReady && localProvingMock && useLocalProving && (
+              <p className="text-danger text-xs font-mono">
+                dinner is in mock-prover mode — proofs won't verify on-chain. Configure a
+                real prover first.
+              </p>
+            )}
+          </section>
+        )}
+
         <section className="space-y-3">
           <button
             onClick={onRegister}
@@ -108,11 +170,19 @@ export function RegisterPanel({
             {confirming
               ? "confirming on-chain…"
               : joining
-                ? "proving registration..."
-                : signing
-                  ? "signing…"
-                  : `Register for round ${nextRound}`}
+                ? "submitting…"
+                : proving
+                  ? "proving on your laptop…"
+                  : signing
+                    ? "signing…"
+                    : `Register for round ${nextRound}`}
           </button>
+          {proving && !error && (
+            <p className="text-muted text-xs font-mono">
+              Proving locally{proveDetail ? ` (${proveDetail})` : ""} — this runs on your
+              machine and can take a few minutes. Keep this tab open.
+            </p>
+          )}
           {confirming && !error && (
             <p className="text-muted text-xs font-mono">
               Join submitted. Waiting for it to confirm on-chain before you can
