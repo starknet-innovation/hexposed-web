@@ -38,18 +38,6 @@ interface Props {
   /** Last attempt's message: a sign/submit failure, or (during `confirming`)
    * an on-chain-confirmation timeout note. */
   error: string | null;
-  /** A dinner local-proving companion answered `/health` (running). */
-  localProvingAvailable?: boolean;
-  /** dinner is present AND has a real prover configured (ready to prove). */
-  localProvingReady?: boolean;
-  /** dinner's version, for the hint line. */
-  localProvingVersion?: string;
-  /** dinner is in mock-prover mode — proofs won't verify on-chain. */
-  localProvingMock?: boolean;
-  /** Whether the user opted to prove locally. */
-  useLocalProving?: boolean;
-  /** Toggle the local-proving opt-in. */
-  onToggleLocalProving?: (v: boolean) => void;
 }
 
 export function RegisterPanel({
@@ -65,12 +53,6 @@ export function RegisterPanel({
   onCancel,
   error,
   registrationPhase,
-  localProvingAvailable,
-  localProvingReady,
-  localProvingVersion,
-  localProvingMock,
-  useLocalProving,
-  onToggleLocalProving,
 }: Props) {
   const busy = signing || proving || joining || confirming;
   return (
@@ -123,43 +105,6 @@ export function RegisterPanel({
             </li>
           </ol>
         </section>
-
-        {localProvingAvailable && (
-          <section className="bg-panel border border-edge rounded p-4 space-y-2">
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={!!useLocalProving}
-                disabled={busy || !localProvingReady}
-                onChange={(e) => onToggleLocalProving?.(e.target.checked)}
-                className="mt-1 accent-accent"
-              />
-              <span className="text-sm leading-relaxed">
-                <span className="text-ink uppercase tracking-widest text-xs">
-                  Prove on my laptop
-                </span>
-                <span className="text-muted block">
-                  Generate the join proof locally via your{" "}
-                  <span className="text-ink">dinner</span> companion
-                  {localProvingVersion ? ` (v${localProvingVersion})` : ""} — the proof never
-                  leaves your machine.
-                </span>
-              </span>
-            </label>
-            {!localProvingReady && (
-              <p className="text-muted text-xs font-mono">
-                dinner is running but has no prover configured — open it and set a mainnet
-                RPC + prover, then reload.
-              </p>
-            )}
-            {localProvingReady && localProvingMock && useLocalProving && (
-              <p className="text-danger text-xs font-mono">
-                dinner is in mock-prover mode — proofs won't verify on-chain. Configure a
-                real prover first.
-              </p>
-            )}
-          </section>
-        )}
 
         <section className="space-y-3">
           <button

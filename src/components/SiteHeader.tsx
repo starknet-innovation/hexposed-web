@@ -12,6 +12,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { abbrev } from "../lib/hex";
 import { isMuted, setMuted } from "../lib/sounds";
 import type { WalletConn } from "../hooks/useWallet";
+import { LocalProvingToggle } from "./LocalProvingToggle";
+import type { DinnerInfo } from "./LocalProvingToggle";
 
 /** One open round's display state, computed by App from `/v1/factory` (or the
  * active-game fallback in mock mode). */
@@ -36,9 +38,23 @@ interface Props {
   /** Fractional unix seconds, ticking every 250 ms. Drives the round-end countdown. */
   nowSec: number;
   wallet: WalletConn;
+  /** Detected local proving companion (dinner), or null. Drives the top-bar
+   * "prove locally" toggle. */
+  dinner: DinnerInfo | null;
+  /** Whether local proving is chosen (app-wide, persisted). */
+  useLocalProving: boolean;
+  /** Toggle the local-proving preference. */
+  onToggleLocalProving: (v: boolean) => void;
 }
 
-export function SiteHeader({ rounds, nowSec, wallet }: Props) {
+export function SiteHeader({
+  rounds,
+  nowSec,
+  wallet,
+  dinner,
+  useLocalProving,
+  onToggleLocalProving,
+}: Props) {
   const { address, busy, error, connect, disconnect } = wallet;
   const navigate = useNavigate();
   const [muted, setMutedState] = useState(isMuted());
@@ -75,6 +91,16 @@ export function SiteHeader({ rounds, nowSec, wallet }: Props) {
         >
           {muted ? "🔇" : "🔊"}
         </button>
+
+        {/* App-wide "prove on my laptop" toggle — only when a dinner companion
+            is detected. Sits next to the wallet controls. */}
+        <div className="mr-3">
+          <LocalProvingToggle
+            dinner={dinner}
+            enabled={useLocalProving}
+            onToggle={onToggleLocalProving}
+          />
+        </div>
 
         {address ? (
           <div className="flex items-center gap-3">

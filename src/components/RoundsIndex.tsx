@@ -6,6 +6,7 @@
 import { Link } from "react-router-dom";
 import { SiteHeader } from "./SiteHeader";
 import type { HeaderRound } from "./SiteHeader";
+import { useLocalProving } from "../hooks/useLocalProving";
 import { useNowTick, usePolling } from "../hooks/usePolling";
 import { useWallet } from "../hooks/useWallet";
 import { api, type FactoryInfo } from "../lib/api";
@@ -13,6 +14,7 @@ import { roundDisplay, type RoundDisplay } from "../lib/rounds";
 
 export function RoundsIndex() {
   const wallet = useWallet();
+  const lp = useLocalProving();
   const nowSec = useNowTick(250);
   const { data: factoryInfo, err } = usePolling<FactoryInfo>(() => api.factory(), 5000, []);
 
@@ -35,7 +37,14 @@ export function RoundsIndex() {
 
   return (
     <div className="min-h-screen w-full bg-bg text-ink flex flex-col">
-      <SiteHeader rounds={openRounds} nowSec={nowSec} wallet={wallet} />
+      <SiteHeader
+        rounds={openRounds}
+        nowSec={nowSec}
+        wallet={wallet}
+        dinner={lp.dinner}
+        useLocalProving={lp.enabled}
+        onToggleLocalProving={lp.setEnabled}
+      />
 
       <main className="flex-1 overflow-auto px-6 py-10">
         <div className="max-w-4xl mx-auto space-y-10">

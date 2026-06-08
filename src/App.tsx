@@ -11,12 +11,12 @@ import { SiteHeader } from "./components/SiteHeader";
 import type { HeaderRound } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
-import { detectDinner } from "./lib/dinner";
 import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { roundDisplay } from "./lib/rounds";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
+import { useLocalProving } from "./hooks/useLocalProving";
 import { useRegistration } from "./hooks/useRegistration";
 import { useWallet } from "./hooks/useWallet";
 import { useGameSounds } from "./hooks/useGameSounds";
@@ -38,26 +38,10 @@ function App() {
   const reg = useRegistration();
   const storeVersion = useMockVersion();
 
-  // Local proving companion (dinner) detection — real mode only. When it's
-  // running and ready, the player may opt to prove their join on their own
-  // machine (prepare → local prove → submit) instead of on the backend.
-  const [dinner, setDinner] = useState<{
-    baseUrl: string;
-    version?: string;
-    prover?: string;
-    ready: boolean;
-  } | null>(null);
-  const [useLocalProving, setUseLocalProving] = useState(false);
-  useEffect(() => {
-    if (!USE_REAL) return;
-    let live = true;
-    void detectDinner().then((d) => {
-      if (live) setDinner(d);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
+  // App-wide "prove on my laptop" state: dinner detection + persisted opt-in +
+  // resolved prove target. Shared by the top-bar toggle, registration, and
+  // disclose. `lp.target` is null ⇒ prove on the backend.
+  const lp = useLocalProving();
 
   // Base `me` follows the AdminBar's impersonation in mock mode and
   // localStorage in real mode. When the wallet user is actively in their
@@ -236,13 +220,9 @@ function App() {
     // wraps in relayer outer + lands Tx B; player_owner = your wallet.
     // If the player opted to prove locally (and dinner is ready), the proof is
     // generated on their machine instead — see useRegistration's localProving.
-    const localProving =
-      useLocalProving && dinner?.ready
-        ? { baseUrl: dinner.baseUrl, network: "mainnet" }
-        : undefined;
     void reg.register(wallet.account, wallet.address, currentRound, {
       ...registerCtx,
-      localProving,
+      localProving: lp.target ?? undefined,
     });
   };
 
@@ -335,7 +315,14 @@ function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-bg text-ink overflow-hidden">
-      <SiteHeader rounds={headerRounds} nowSec={nowSec} wallet={wallet} />
+      <SiteHeader
+        rounds={headerRounds}
+        nowSec={nowSec}
+        wallet={wallet}
+        dinner={lp.dinner}
+        useLocalProving={lp.enabled}
+        onToggleLocalProving={lp.setEnabled}
+      />
 
       {showFinalRanking ? (
         <main className="flex-1 overflow-auto px-6 py-8">
@@ -378,6 +365,7 @@ function App() {
               myPlayerId={myPlayerId}
               round={round}
               discloseSecret={isInOwnRound && reg.data ? reg.data.derivedAddress : null}
+              localProving={lp.target}
               onEditMe={() => setEditing(true)}
               readOnly={isReadOnly}
             />
@@ -461,12 +449,6 @@ function App() {
                   onCancel={() => reg.clear(wallet.address ?? undefined, round)}
                   error={reg.error}
                   registrationPhase={inRegistration}
-                  localProvingAvailable={!!dinner}
-                  localProvingReady={dinner?.ready ?? false}
-                  localProvingVersion={dinner?.version}
-                  localProvingMock={dinner?.prover === "mock"}
-                  useLocalProving={useLocalProving}
-                  onToggleLocalProving={setUseLocalProving}
                 />
               ) : null}
             </div>

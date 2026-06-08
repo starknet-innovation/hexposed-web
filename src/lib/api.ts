@@ -208,6 +208,28 @@ export interface DiscloseEnqueued {
   player_id: string;
 }
 
+/** Local-proving split for disclose — response from `POST /v1/disclose/prepare`.
+ * The backend signs a virtual Tx A (`prove_disclose`) for the client to prove
+ * on its own machine; same shape as `PreparedJoin`. */
+export interface PreparedDisclose {
+  transaction: unknown;
+  block_number: number;
+  player_id: string;
+  expected_fact: string;
+}
+
+/** Body of `POST /v1/disclose/submit`: the disclose request plus the local proof. */
+export interface DiscloseSubmitRequest extends DiscloseRequest {
+  proof: { proof: string; proof_facts: string[] };
+}
+
+/** `POST /v1/disclose/submit` response — synchronous (prove already happened
+ * on the client), returns the relayed Tx B hash directly. */
+export interface DiscloseDone {
+  player_id: string;
+  tx_hash: string;
+}
+
 /** `GET /v1/disclose/jobs/:id` — status of an enqueued disclose. */
 export interface DiscloseJob {
   job_id: string;
@@ -319,6 +341,14 @@ const realApi = {
   /** Poll an enqueued disclose job's status. */
   discloseJob: (id: string) =>
     get<DiscloseJob>(`/v1/disclose/jobs/${id}`),
+  /** Local-proving split, step 1: get a signed virtual Tx A (`prove_disclose`)
+   * to prove locally (via dinner). */
+  disclosePrepare: (req: DiscloseRequest) =>
+    postJson<PreparedDisclose>("/v1/disclose/prepare", req),
+  /** Local-proving split, step 2: hand the locally-generated proof back; the
+   * backend verifies it and relays Tx B, returning the tx hash directly. */
+  discloseSubmit: (req: DiscloseSubmitRequest) =>
+    postJson<DiscloseDone>("/v1/disclose/submit", req),
   /** V0: snipe — `identify_player(claimed_secret, target)` (relayer-submitted,
    * no proof). `round` defaults to the active round. Returns `{tx_hash}`. */
   identify: (req: { claimed_secret: string; target_player_id: string; round?: number }) =>

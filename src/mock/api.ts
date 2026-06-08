@@ -190,6 +190,13 @@ export const mockApi = {
   async discloseJob(_id: string) {
     return { job_id: "mock", status: "done", player_id: "0xmock", tx_hash: "0xmock" };
   },
+  // Local-proving split (real-mode only); stubs to match the surface.
+  async disclosePrepare(req: { secret: string; positions: number[] }) {
+    return { transaction: {}, block_number: 0, player_id: req.secret, expected_fact: "0x0" };
+  },
+  async discloseSubmit(req: { secret: string; positions: number[] }) {
+    return { player_id: req.secret, tx_hash: "0xmock" };
+  },
 
   // Mock identify isn't used (mock mode eliminates via mockStore in Hunt).
   async identify(_req: { claimed_secret: string; target_player_id: string }) {

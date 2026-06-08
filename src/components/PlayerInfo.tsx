@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import type { AnonymityDto, GameInfo, LeaderboardEntry, PlayerDto } from "../lib/api";
+import { proveLocally } from "../lib/dinner";
 import { addressNibbles, fmtNum } from "../lib/hex";
 import { liveScore, ratePerMin } from "../lib/score";
 import { mockStore } from "../mock/store";
@@ -30,6 +31,10 @@ interface Props {
   /** Round being played; threaded into disclose + anonymity-preview so they hit
    * the right round's game. */
   round?: number;
+  /** When set, prove the disclose on the user's own machine via the dinner
+   * companion at this base URL (prepare → local prove → submit) instead of the
+   * backend's async prove job. Mirrors registration's local-proving path. */
+  localProving?: { baseUrl: string; network: string } | null;
   onEditMe: () => void;
   /**
    * V0: connected wallet is joined on-chain but the disclose key (`secret`)
@@ -87,6 +92,7 @@ export function PlayerInfo({
   myPlayerId,
   discloseSecret = null,
   round,
+  localProving,
   onEditMe,
   readOnly = false,
 }: Props) {
@@ -197,38 +203,59 @@ export function PlayerInfo({
       setDiscloseState({ kind: "working", positions, phase: "proving" });
       void (async () => {
         try {
-          // Enqueue: the backend proves (~1 min) + relays in the background; we
-          // poll the job rather than holding one long request open.
-          const enq = await api.disclose({ secret: discloseSecret, positions, round });
-          const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-          const deadline = Date.now() + 180_000;
           let txHash: string | null = null;
-          while (Date.now() < deadline) {
-            await sleep(2000);
-            let job;
-            try {
-              job = await api.discloseJob(enq.job_id);
-            } catch (err) {
-              // A 404 means the backend no longer knows this job — almost always
-              // because it restarted (jobs are in-memory). The disclosure may not
-              // have landed; surface a friendly retry hint instead of a raw 404,
-              // and let the grid polling reflect reality.
-              if (err instanceof Error && /\b404\b/.test(err.message)) {
-                setDiscloseState({
-                  kind: "error",
-                  message:
-                    "Couldn't confirm the disclose (the server restarted). If your digits don't update shortly, try again.",
-                });
-                return;
+          if (localProving) {
+            // Local-prove: backend signs a virtual Tx A (prove_disclose), we
+            // prove it on the user's own machine via dinner, then submit the
+            // proof for the backend to relay Tx B (returns the hash directly).
+            const prep = await api.disclosePrepare({ secret: discloseSecret, positions, round });
+            const proof = await proveLocally({
+              baseUrl: localProving.baseUrl,
+              network: localProving.network,
+              transaction: prep.transaction,
+              blockNumber: prep.block_number,
+              label: `hexposed:disclose round ${round ?? ""}`.trim(),
+            });
+            const done = await api.discloseSubmit({
+              secret: discloseSecret,
+              positions,
+              round,
+              proof,
+            });
+            txHash = done.tx_hash;
+          } else {
+            // Backend-prove: enqueue a job; the backend proves + relays in the
+            // background and we poll it rather than holding one long request open.
+            const enq = await api.disclose({ secret: discloseSecret, positions, round });
+            const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+            const deadline = Date.now() + 180_000;
+            while (Date.now() < deadline) {
+              await sleep(2000);
+              let job;
+              try {
+                job = await api.discloseJob(enq.job_id);
+              } catch (err) {
+                // A 404 means the backend no longer knows this job — almost always
+                // because it restarted (jobs are in-memory). The disclosure may not
+                // have landed; surface a friendly retry hint instead of a raw 404,
+                // and let the grid polling reflect reality.
+                if (err instanceof Error && /\b404\b/.test(err.message)) {
+                  setDiscloseState({
+                    kind: "error",
+                    message:
+                      "Couldn't confirm the disclose (the server restarted). If your digits don't update shortly, try again.",
+                  });
+                  return;
+                }
+                throw err;
               }
-              throw err;
+              if (job.status === "done" && job.tx_hash) {
+                txHash = job.tx_hash;
+                break;
+              }
+              if (job.status === "failed") throw new Error(job.error ?? "disclose failed");
+              // else "proving" / "submitting" → keep waiting (phase stays "proving").
             }
-            if (job.status === "done" && job.tx_hash) {
-              txHash = job.tx_hash;
-              break;
-            }
-            if (job.status === "failed") throw new Error(job.error ?? "disclose failed");
-            // else "proving" / "submitting" → keep waiting (phase stays "proving").
           }
           if (!txHash) throw new Error("disclose timed out");
           void api.poke(); // nudge the indexer so the reddened digits show fast
