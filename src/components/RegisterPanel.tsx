@@ -142,7 +142,7 @@ export function RegisterPanel({
                   Generate the join proof locally via your{" "}
                   <span className="text-ink">dinner</span> companion
                   {localProvingVersion ? ` (v${localProvingVersion})` : ""} — the proof never
-                  leaves your machine. Takes a few minutes instead of seconds.
+                  leaves your machine.
                 </span>
               </span>
             </label>
@@ -180,7 +180,7 @@ export function RegisterPanel({
           {proving && !error && (
             <p className="text-muted text-xs font-mono">
               Proving locally{proveDetail ? ` (${proveDetail})` : ""} — this runs on your
-              machine and can take a few minutes. Keep this tab open.
+              machine and usually finishes in seconds. Keep this tab open.
             </p>
           )}
           {confirming && !error && (

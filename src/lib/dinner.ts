@@ -80,7 +80,9 @@ function normaliseFacts(facts: unknown): string[] {
   throw new Error("dinner returned unexpected proof_facts shape");
 }
 
-/** How long to wait for a local prove before giving up (proving is minutes). */
+/** Safety cap on a local prove before giving up. Proving is typically seconds
+ * (often faster than a remote prover); this is just a generous upper bound for
+ * a stuck job, not an expected duration. */
 const PROVE_TIMEOUT_MS = 15 * 60_000;
 const POLL_MS = 3_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
