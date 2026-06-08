@@ -39,7 +39,7 @@ interface Props {
 }
 
 export function SiteHeader({ rounds, nowSec, wallet }: Props) {
-  const { address, busy, connect, disconnect } = wallet;
+  const { address, busy, error, connect, disconnect } = wallet;
   const navigate = useNavigate();
   const [muted, setMutedState] = useState(isMuted());
 
@@ -91,13 +91,20 @@ export function SiteHeader({ rounds, nowSec, wallet }: Props) {
             </button>
           </div>
         ) : (
-          <button
-            onClick={connect}
-            disabled={busy}
-            className="px-4 py-1 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-50"
-          >
-            {busy ? "connecting…" : "connect"}
-          </button>
+          <div className="flex items-center gap-3">
+            {error && (
+              <span className="text-danger text-xs font-mono max-w-xs text-right" title={error}>
+                {error}
+              </span>
+            )}
+            <button
+              onClick={connect}
+              disabled={busy}
+              className="px-4 py-1 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-50"
+            >
+              {busy ? "connecting…" : "connect"}
+            </button>
+          </div>
         )}
       </div>
 
