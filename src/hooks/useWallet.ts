@@ -2,7 +2,7 @@
 // gate can know whether a wallet is connected (the "/" landing depends on
 // this). Use @starknet-io/get-starknet per the starknet-js skill doc.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { connect, disconnect } from "@starknet-io/get-starknet";
 import { constants, WalletAccount } from "starknet";
 
@@ -21,6 +21,14 @@ const NETWORK_LABEL = "Starknet Mainnet";
 
 /** Minimal view of the wallet object's JSON-RPC `request` method (SNIP-?). */
 type Requestable = { request: (call: { type: string; params?: unknown }) => Promise<unknown> };
+
+/** Minimal view of the wallet object's event API (`accountsChanged` /
+ * `networkChanged`), used to react when the user switches account/network in
+ * the extension after connecting. */
+type WalletEvents = {
+  on?: (event: string, handler: (data?: unknown) => void) => void;
+  off?: (event: string, handler: (data?: unknown) => void) => void;
+};
 
 /** The wallet extension's *currently selected* chain id, or null if the wallet
  * doesn't support the query. NB: this is the wallet's network, not the nodeUrl
@@ -86,6 +94,76 @@ export function useWallet(): WalletConn {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The connected wallet object + a detacher for its event listeners, plus a
+  // mirror of `address` readable synchronously from event handlers (avoids a
+  // stale closure). Let us react when the user switches account/network in the
+  // extension *after* connecting.
+  const addressRef = useRef<string | null>(null);
+  const detachRef = useRef<null | (() => void)>(null);
+
+  // Subscribe to the wallet's account/network change events. On an account
+  // switch we do what the user expects: reload, so the app reconnects from
+  // scratch as the new wallet (the mount silent-reconnect picks up the now-
+  // current account and all per-wallet state is rebuilt). An empty account list
+  // means the extension locked/disconnected — clear our state. A network change
+  // re-runs the mainnet guard.
+  const subscribe = useCallback((swo: unknown) => {
+    detachRef.current?.(); // drop any previous wallet's listeners first
+    const ev = swo as WalletEvents;
+
+    const onAccounts = (data?: unknown) => {
+      const accounts = data as string[] | undefined;
+      const next = Array.isArray(accounts) ? accounts[0] : undefined;
+      if (!next) {
+        // Extension locked / disconnected — clear our state.
+        detachRef.current?.();
+        addressRef.current = null;
+        setAccount(null);
+        setAddress(null);
+        setError(null);
+        return;
+      }
+      const cur = addressRef.current;
+      let same = false;
+      if (cur) {
+        try {
+          same = BigInt(next) === BigInt(cur);
+        } catch {
+          same = next === cur;
+        }
+      }
+      // A different account → start over cleanly as that wallet.
+      if (!same) window.location.reload();
+    };
+
+    const onNetwork = () => {
+      void (async () => {
+        if (!addressRef.current) return; // not connected — ignore
+        const chain = await walletChainId(swo);
+        if (chain && chain !== EXPECTED_CHAIN) {
+          detachRef.current?.();
+          addressRef.current = null;
+          setAccount(null);
+          setAddress(null);
+          setError(`Wrong network — switch your wallet to ${NETWORK_LABEL} and reconnect.`);
+        } else {
+          setError(null);
+        }
+      })();
+    };
+
+    ev.on?.("accountsChanged", onAccounts);
+    ev.on?.("networkChanged", onNetwork);
+    detachRef.current = () => {
+      ev.off?.("accountsChanged", onAccounts);
+      ev.off?.("networkChanged", onNetwork);
+      detachRef.current = null;
+    };
+  }, []);
+
+  // Detach listeners when the hook unmounts.
+  useEffect(() => () => detachRef.current?.(), []);
+
   // Try a silent reconnect on mount — if a wallet was previously authorized
   // we get the address back without prompting. Skipped when the user
   // explicitly clicked Disconnect last session (DISCONNECTED_FLAG sticks
@@ -106,8 +184,10 @@ export function useWallet(): WalletConn {
         const wa = await WalletAccount.connect({ nodeUrl: RPC_URL }, swo);
         if (!cancelled) {
           setError(null);
+          addressRef.current = wa.address;
           setAccount(wa);
           setAddress(wa.address);
+          subscribe(swo); // react to later account/network switches
         }
       } catch {
         // No prior connection or user denied — stay disconnected silently.
@@ -116,7 +196,7 @@ export function useWallet(): WalletConn {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [subscribe]);
 
   const doConnect = useCallback(async () => {
     setBusy(true);
@@ -139,14 +219,16 @@ export function useWallet(): WalletConn {
       // future refreshes silent-reconnect again.
       localStorage.removeItem(DISCONNECTED_FLAG);
       setError(null);
+      addressRef.current = wa.address;
       setAccount(wa);
       setAddress(wa.address);
+      subscribe(swo); // react to later account/network switches
     } catch (e) {
       console.error("wallet connect failed", e);
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [subscribe]);
 
   const doDisconnect = useCallback(async () => {
     setBusy(true);
@@ -163,6 +245,8 @@ export function useWallet(): WalletConn {
     } finally {
       // Always clear UI state, even if the lib's disconnect throws — the
       // user's intent is "I'm done"; the next connect attempt will re-prompt.
+      detachRef.current?.();
+      addressRef.current = null;
       setAccount(null);
       setAddress(null);
       setError(null);
