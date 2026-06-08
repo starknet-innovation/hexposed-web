@@ -8,10 +8,11 @@ import { constants, WalletAccount } from "starknet";
 
 /**
  * RPC endpoint used to wrap the selected wallet in a `WalletAccount`. The
- * value matters once we start sending transactions; for connect-only chrome
- * any healthy mainnet endpoint works. Lava is what the skill doc uses.
+ * value matters once we start sending transactions (e.g. broadcasting a snipe
+ * from the user's wallet). The full mainnet node at /rpc/v0_10 (spec 0.10) —
+ * same node the backend uses.
  */
-const RPC_URL = "https://rpc.starknet.lava.build";
+const RPC_URL = "https://mainnet.nodes.starknet.org/rpc/v0_10";
 
 /** The game runs on mainnet (the backend is pinned to SN_MAIN), so the wallet
  * must be on mainnet too — otherwise the address won't be deployed there and
