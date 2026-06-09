@@ -299,6 +299,56 @@ export interface FactoryRound {
   scheduled_start_at?: number;
 }
 
+// ── Game automation (repeating games) — mirrors hexposed-backend/src/automation.rs ──
+
+/** Operator-editable template snapshotted into each automated game at creation. */
+export interface AutomationTemplate {
+  epoch_duration_secs: number;
+  growth: number;
+  k: string; // u128 as string
+  play_duration_secs: number;
+}
+
+export interface AutomationGame {
+  round: number;
+  created_ts: number;
+  start_ts: number;
+  close_ts: number;
+  epoch: number;
+  growth: number;
+  k: string;
+  play: number;
+  started: boolean;
+  closed: boolean;
+  closed_early: boolean;
+  active_player_count: number | null;
+}
+
+/** `GET /v1/automation` — config + live pipeline status for the operator console. */
+export interface AutomationStatus {
+  active: boolean;
+  /** Inactive but still finishing in-flight games (drain). */
+  draining: boolean;
+  /** Non-null ⇒ hard-frozen after repeated failures; needs operator Resume. */
+  paused:
+    | { action: string; round: number | null; error: string; attempts: number; ts: number }
+    | null;
+  anchor_ts: number;
+  template: AutomationTemplate;
+  first_round: number;
+  /** Round currently in PLAY (managed), if any. */
+  current: number | null;
+  /** Round currently open for joins (managed), if any. */
+  open: number | null;
+  next_actions: {
+    next_create_ts: number | null;
+    next_start: { round: number; ts: number } | null;
+    next_close: { round: number; ts: number } | null;
+  };
+  games: AutomationGame[];
+  upcoming: Array<{ start_ts: number; close_ts: number }>;
+}
+
 const realApi = {
   game: () => get<GameInfo>("/v1/game"),
   player: (id: string) => get<PlayerDto>(`/v1/player/${id}`),
@@ -374,6 +424,31 @@ const realApi = {
     }).then(async (r) => {
       if (!r.ok) throw new Error(`schedule-start: HTTP ${r.status} ${await r.text()}`);
       return r.json() as Promise<{ round: number; start_at: number | null; cleared: boolean }>;
+    }),
+  /** Game automation: current config + live pipeline status (open read). */
+  automation: () => get<AutomationStatus>("/v1/automation"),
+  /** Operator-gated: set the automation config (activate / deactivate / edit
+   * template). `token` is the backend `OPERATOR_TOKEN` (Bearer). */
+  setAutomation: (
+    cfg: { active: boolean; anchor_ts: number; template: AutomationTemplate },
+    token: string,
+  ) =>
+    fetch(`${BASE}/v1/admin/automation`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify(cfg),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`automation: HTTP ${r.status} ${await r.text()}`);
+      return r.json() as Promise<AutomationStatus>;
+    }),
+  /** Operator-gated: clear a failure-pause and resume the controller. */
+  resumeAutomation: (token: string) =>
+    fetch(`${BASE}/v1/admin/automation/resume`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`automation/resume: HTTP ${r.status} ${await r.text()}`);
+      return r.json() as Promise<AutomationStatus>;
     }),
 };
 

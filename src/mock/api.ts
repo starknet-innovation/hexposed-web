@@ -252,4 +252,46 @@ export const mockApi = {
   async scheduleStart(round: number, start_at: number | null, _token: string) {
     return { round, start_at, cleared: start_at === null || start_at === 0 };
   },
+
+  // Mock has no automation controller — report it off and accept (no-op) sets.
+  async automation() {
+    return {
+      active: false,
+      draining: false,
+      paused: null,
+      anchor_ts: 0,
+      template: { epoch_duration_secs: 300, growth: 1, k: "1", play_duration_secs: 3600 },
+      first_round: 0,
+      current: null,
+      open: null,
+      next_actions: { next_create_ts: null, next_start: null, next_close: null },
+      games: [],
+      upcoming: [],
+    };
+  },
+  async setAutomation(
+    cfg: {
+      active: boolean;
+      anchor_ts: number;
+      template: { epoch_duration_secs: number; growth: number; k: string; play_duration_secs: number };
+    },
+    _token: string,
+  ) {
+    return {
+      active: cfg.active,
+      draining: false,
+      paused: null,
+      anchor_ts: cfg.anchor_ts,
+      template: cfg.template,
+      first_round: 0,
+      current: null,
+      open: null,
+      next_actions: { next_create_ts: null, next_start: null, next_close: null },
+      games: [],
+      upcoming: [],
+    };
+  },
+  async resumeAutomation(_token: string) {
+    return this.automation();
+  },
 };

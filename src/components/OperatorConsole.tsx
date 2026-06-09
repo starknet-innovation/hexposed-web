@@ -9,12 +9,12 @@
 //     additionally disables write controls when the connected wallet is not
 //     an operator, so the user gets immediate feedback instead of a revert.
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { WalletAccount } from "starknet";
-import { usePolling } from "../hooks/usePolling";
+import { useNowTick, usePolling } from "../hooks/usePolling";
 import { useWallet } from "../hooks/useWallet";
-import { api, type FactoryInfo } from "../lib/api";
+import { api, type AutomationStatus, type FactoryInfo } from "../lib/api";
 import { abbrev } from "../lib/hex";
 
 const POLL_MS = 5000;
@@ -101,6 +101,8 @@ export function OperatorConsole() {
           writesEnabled={writesEnabled}
           account={wallet.account}
         />
+
+        <AutomationPanel />
 
         <RoundList
           info={info}
@@ -763,6 +765,279 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
       )}
       {schedMsg && <p className="text-muted text-xs">{schedMsg}</p>}
     </section>
+  );
+}
+
+// ── Automation panel ─────────────────────────────────────────────────────────
+// Drives the repeating-games controller (backend src/automation.rs). All writes
+// are off-chain, gated by the OPERATOR_TOKEN (the relayer — a factory operator —
+// signs the on-chain create/start/close), so this panel needs only the token,
+// not a connected operator wallet.
+
+/** A datetime-local string (`YYYY-MM-DDThh:mm`) is interpreted as **UTC**. */
+function utcInputToTs(s: string): number {
+  if (!s) return 0;
+  const ms = Date.parse(`${s}:00Z`);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+}
+function tsToUtcInput(ts: number): string {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+}
+function fmtWhen(ts: number | null | undefined, nowSec: number): string {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const utc = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} UTC`;
+  const delta = ts - nowSec;
+  const rel =
+    delta >= 0
+      ? `in ${fmtDur(delta)}`
+      : `${fmtDur(-delta)} ago`;
+  return `${utc} (${rel})`;
+}
+function fmtDur(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+function AutomationPanel() {
+  const { data: status } = usePolling<AutomationStatus>(() => api.automation(), POLL_MS, []);
+  const nowSec = useNowTick(1000);
+
+  const [opToken, setOpToken] = useState(() => localStorage.getItem(OP_TOKEN_KEY) ?? "");
+  // Template form — seeded once from the first status fetch, then user-owned so
+  // polling doesn't clobber in-progress edits.
+  const [epoch, setEpoch] = useState("300");
+  const [growth, setGrowth] = useState("1");
+  const [k, setK] = useState("1");
+  const [play, setPlay] = useState("3600");
+  const [anchor, setAnchor] = useState("");
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (seeded.current || !status) return;
+    seeded.current = true;
+    setEpoch(String(status.template.epoch_duration_secs));
+    setGrowth(String(status.template.growth));
+    setK(status.template.k);
+    setPlay(String(status.template.play_duration_secs));
+    setAnchor(tsToUtcInput(status.anchor_ts || nowSec));
+  }, [status, nowSec]);
+
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const onTokenChange = (t: string) => {
+    setOpToken(t);
+    localStorage.setItem(OP_TOKEN_KEY, t);
+  };
+
+  const apply = useCallback(
+    async (active: boolean) => {
+      if (!opToken) {
+        setMsg("Set the operator token first.");
+        return;
+      }
+      const e = parseInt(epoch, 10);
+      const g = parseInt(growth, 10);
+      const pl = parseInt(play, 10);
+      if (!Number.isFinite(e) || e <= 0) return setMsg("Epoch must be a positive integer.");
+      if (!Number.isFinite(g) || g < 0 || g > 63) return setMsg("Growth must be 0..63.");
+      if (!Number.isFinite(pl) || pl <= e)
+        return setMsg("Play duration must be a positive integer greater than epoch.");
+      let kk: string;
+      try {
+        kk = BigInt(k).toString();
+      } catch {
+        return setMsg("K must be an integer.");
+      }
+      setBusy(true);
+      setMsg(null);
+      try {
+        await api.setAutomation(
+          {
+            active,
+            anchor_ts: utcInputToTs(anchor),
+            template: { epoch_duration_secs: e, growth: g, k: kk, play_duration_secs: pl },
+          },
+          opToken,
+        );
+        setMsg(
+          active
+            ? "Automation activated — first game will be created on the next tick."
+            : "Automation deactivated — in-flight games will finish (draining).",
+        );
+      } catch (err) {
+        setMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [opToken, epoch, growth, k, play, anchor],
+  );
+
+  const resume = useCallback(async () => {
+    if (!opToken) return setMsg("Set the operator token first.");
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.resumeAutomation(opToken);
+      setMsg("Resumed.");
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [opToken]);
+
+  const active = status?.active ?? false;
+  const draining = status?.draining ?? false;
+  const paused = status?.paused ?? null;
+
+  return (
+    <section className="bg-panel border border-edge rounded p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-ink text-sm uppercase tracking-widest">Automation</h2>
+        <div className="flex items-center gap-3">
+          <span
+            className={`text-xs uppercase tracking-widest font-semibold ${
+              paused ? "text-danger" : active ? "text-success" : "text-muted"
+            }`}
+          >
+            {paused ? "● paused" : active ? (draining ? "● draining" : "● on") : "○ off"}
+          </span>
+          <button
+            onClick={() => void apply(!active)}
+            disabled={busy || !opToken}
+            className="px-4 py-1.5 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+            title={!opToken ? "Set the operator token to control automation" : ""}
+          >
+            {busy ? "…" : active ? "Deactivate" : "Activate"}
+          </button>
+        </div>
+      </div>
+
+      <p className="text-muted text-[11px] leading-relaxed">
+        Runs repeating games: one in play and one open for joins, on a fixed UTC
+        cadence. A new game starts every <span className="text-ink">play duration</span>;
+        the next opens one <span className="text-ink">epoch</span> after the current one
+        starts. Parameter edits apply only to games created afterwards.
+      </p>
+
+      {paused && (
+        <div className="bg-danger/10 border border-danger rounded p-3 space-y-2">
+          <p className="text-danger text-xs font-mono">
+            ⚠ paused: {paused.action}
+            {paused.round != null ? ` (round ${paused.round})` : ""} failed ×{paused.attempts} — {paused.error}
+          </p>
+          <button
+            onClick={() => void resume()}
+            disabled={busy || !opToken}
+            className="px-4 py-1.5 bg-danger/20 hover:bg-danger/30 border border-danger text-danger rounded text-xs uppercase tracking-widest disabled:opacity-30"
+          >
+            Resume
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <NumField label="Epoch (s)" value={epoch} onChange={setEpoch} disabled={busy} />
+        <NumField label="Threshold growth/epoch" value={growth} onChange={setGrowth} disabled={busy} />
+        <NumField label="K (multiplier)" value={k} onChange={setK} disabled={busy} />
+        <NumField label="Play duration (s)" value={play} onChange={setPlay} disabled={busy} />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <label className="block space-y-1">
+          <span className="block text-muted text-xs uppercase tracking-widest">Anchor (UTC)</span>
+          <input
+            type="datetime-local"
+            value={anchor}
+            onChange={(ev) => setAnchor(ev.target.value)}
+            disabled={busy}
+            className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm focus:outline-none focus:border-accent disabled:opacity-50"
+          />
+          <span className="block text-muted text-[11px]">
+            Start times land on this grid (interpreted as UTC).
+          </span>
+        </label>
+        <label className="block space-y-1">
+          <span className="block text-muted text-xs uppercase tracking-widest">Operator token</span>
+          <input
+            type="password"
+            value={opToken}
+            onChange={(ev) => onTokenChange(ev.target.value)}
+            placeholder="OPERATOR_TOKEN"
+            className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm focus:outline-none focus:border-accent"
+          />
+          <span className="block text-muted text-[11px]">Backend admin token. Saved locally.</span>
+        </label>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => void apply(active)}
+          disabled={busy || !opToken}
+          className="px-5 py-2 bg-panel hover:bg-edge/40 border border-edge text-ink rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
+          title="Save the template (applies to games created from now on)"
+        >
+          {busy ? "saving…" : "Save parameters"}
+        </button>
+        {msg && <span className="text-muted text-xs">{msg}</span>}
+      </div>
+
+      {/* Live status */}
+      {status && (active || draining || status.games.length > 0) && (
+        <div className="border-t border-edge pt-4 space-y-2 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-y-1 gap-x-4 font-mono">
+            <StatRow label="Running" value={status.current != null ? `round ${status.current}` : "—"} />
+            <StatRow label="Open for joins" value={status.open != null ? `round ${status.open}` : "—"} />
+            <StatRow
+              label="Next start"
+              value={
+                status.next_actions.next_start
+                  ? `R${status.next_actions.next_start.round} · ${fmtWhen(status.next_actions.next_start.ts, nowSec)}`
+                  : "—"
+              }
+            />
+            <StatRow
+              label="Next close"
+              value={
+                status.next_actions.next_close
+                  ? `R${status.next_actions.next_close.round} · ${fmtWhen(status.next_actions.next_close.ts, nowSec)}`
+                  : "—"
+              }
+            />
+            <StatRow label="Next open" value={fmtWhen(status.next_actions.next_create_ts, nowSec)} />
+          </div>
+
+          {status.upcoming.length > 0 && (
+            <div className="text-muted">
+              <span className="uppercase tracking-widest text-[11px]">Upcoming starts: </span>
+              <span className="font-mono">
+                {status.upcoming.map((u) => fmtWhen(u.start_ts, nowSec)).join(" · ")}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function StatRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col">
+      <span className="text-muted text-[11px] uppercase tracking-widest">{label}</span>
+      <span className="text-ink">{value}</span>
+    </div>
   );
 }
 
