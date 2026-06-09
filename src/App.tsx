@@ -386,6 +386,7 @@ function App() {
               round={round}
               account={wallet.account}
               gameContract={activeRound?.game ?? ""}
+              threshold={game?.threshold}
             />
           </div>
 
@@ -489,6 +490,7 @@ function App() {
                   round={round}
                   account={wallet.account}
                   gameContract={activeRound?.game ?? ""}
+                  threshold={game?.threshold}
                   // Hunting is permissionless (the snipe is broadcast from the
                   // user's own wallet), so any connected wallet can hunt even
                   // without playing this round. A disconnected visitor gets the

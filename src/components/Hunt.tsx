@@ -83,6 +83,10 @@ interface Props {
   account: WalletAccount | null;
   /** The hunted round's game contract (snipe target). */
   gameContract: string;
+  /** The round's live disclosure threshold. A target whose disclosed_count is
+   * below this can be knocked out permissionlessly via `eliminate_player`
+   * (no secret needed) — surfaced as the "knock out" action. */
+  threshold?: number;
 }
 
 type HuntState =
@@ -92,9 +96,11 @@ type HuntState =
   | { kind: "hit"; address: string }
   // Real on-chain snipe in flight (relayer submitting identify_player + confirm).
   | { kind: "sniping"; address: string; txHash?: string }
+  // Permissionless threshold knockout (eliminate_player) in flight.
+  | { kind: "knockout"; txHash?: string }
   | { kind: "error"; address: string; message: string };
 
-export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, account, gameContract }: Props) {
+export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, account, gameContract, threshold }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -105,6 +111,16 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
   const candidates = anonymity?.candidates ?? [];
   // Target already identified/eliminated on-chain — hunting is closed.
   const eliminated = targetStats?.eliminated ?? false;
+  // Underdisclosed → can be knocked out permissionlessly via eliminate_player
+  // (no secret needed). The threshold rises over time; 0 means nobody is below
+  // it yet. Requires a connected wallet (the knockout is broadcast from it).
+  const belowThreshold =
+    !eliminated &&
+    !readOnly &&
+    threshold !== undefined &&
+    threshold > 0 &&
+    targetStats != null &&
+    targetStats.disclosedCount < threshold;
 
   const onPick = (address: string) => {
     if (readOnly) return; // identification requires a connected wallet
@@ -167,6 +183,43 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
         setState({ kind: "idle" });
       } catch (e) {
         setState({ kind: "error", address, message: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  };
+
+  // Knock out an underdisclosed player via the permissionless eliminate_player
+  // (no secret needed). Broadcast from the user's own wallet, like the snipe.
+  const onKnockout = () => {
+    if (!targetId || !belowThreshold) return;
+
+    if (!USE_REAL) {
+      mockStore.eliminateByIdentify(targetId, meAddress);
+      setState({ kind: "idle" });
+      return;
+    }
+    if (!account || !gameContract) {
+      setState({ kind: "error", address: targetId, message: "Connect a wallet to knock out." });
+      return;
+    }
+    setState({ kind: "knockout" });
+    void (async () => {
+      try {
+        const res = (await account.execute({
+          contractAddress: gameContract,
+          entrypoint: "eliminate_player",
+          calldata: [targetId],
+        })) as { transaction_hash: string };
+        const txHash = res.transaction_hash;
+        void api.poke();
+        setState({ kind: "knockout", txHash });
+        const outcome = await pollTx(txHash);
+        if (outcome.reverted) {
+          setState({ kind: "error", address: targetId, message: `Knock-out reverted on-chain: ${shortReason(outcome.reason)}.` });
+          return;
+        }
+        setState({ kind: "idle" });
+      } catch (e) {
+        setState({ kind: "error", address: targetId, message: e instanceof Error ? e.message : String(e) });
       }
     })();
   };
@@ -238,6 +291,7 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
           )}
           {state.kind === "hit" && <ResultHit address={state.address} onSnipe={onSnipe} />}
           {state.kind === "sniping" && <Sniping txHash={state.txHash} />}
+          {state.kind === "knockout" && <KnockingOut txHash={state.txHash} />}
           {state.kind === "error" && (
             <div className="text-danger text-sm">
               {state.message}{" "}
@@ -251,12 +305,21 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
           )}
 
           {state.kind === "idle" && (
-            <Cloud
-              candidates={candidates}
-              disclosures={anonymity?.disclosures ?? []}
-              onPick={onPick}
-              readOnly={readOnly}
-            />
+            <>
+              {belowThreshold && targetStats && (
+                <KnockoutCta
+                  disclosed={targetStats.disclosedCount}
+                  threshold={threshold as number}
+                  onKnockout={onKnockout}
+                />
+              )}
+              <Cloud
+                candidates={candidates}
+                disclosures={anonymity?.disclosures ?? []}
+                onPick={onPick}
+                readOnly={readOnly}
+              />
+            </>
           )}
         </>
       )}
@@ -383,6 +446,59 @@ function Sniping({ txHash }: { txHash?: string }) {
       </div>
       <div className="text-ink uppercase tracking-widest text-sm">
         {txHash ? "Confirming snipe on-chain…" : "Submitting snipe…"}
+      </div>
+      {txHash && (
+        <a
+          href={`https://starkscan.co/tx/${txHash}`}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent text-xs font-mono underline underline-offset-2 break-all"
+        >
+          {abbrev(txHash, 12, 8)}
+        </a>
+      )}
+    </div>
+  );
+}
+
+function KnockoutCta({
+  disclosed,
+  threshold,
+  onKnockout,
+}: {
+  disclosed: number;
+  threshold: number;
+  onKnockout: () => void;
+}) {
+  return (
+    <div className="mb-4 p-4 bg-danger/10 border border-danger/40 rounded space-y-2">
+      <div className="text-danger text-sm uppercase tracking-widest">Below threshold</div>
+      <p className="text-muted text-xs leading-relaxed">
+        This player has disclosed{" "}
+        <span className="text-ink font-mono tabular-nums">{disclosed}</span> digit
+        {disclosed === 1 ? "" : "s"} — under the current threshold of{" "}
+        <span className="text-ink font-mono tabular-nums">{threshold}</span>. They can be knocked
+        out directly, no secret needed.
+      </p>
+      <button
+        onClick={onKnockout}
+        className="px-6 py-2 bg-danger/20 hover:bg-danger/30 border border-danger text-danger rounded font-medium uppercase tracking-widest text-sm"
+      >
+        Knock out
+      </button>
+    </div>
+  );
+}
+
+function KnockingOut({ txHash }: { txHash?: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-6 gap-3">
+      <div className="relative w-16 h-16 flex items-center justify-center">
+        <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
+        <div className="absolute inset-0 rounded-full border-4 border-danger border-t-transparent animate-spin"></div>
+      </div>
+      <div className="text-ink uppercase tracking-widest text-sm">
+        {txHash ? "Confirming knock-out on-chain…" : "Submitting knock-out…"}
       </div>
       {txHash && (
         <a
