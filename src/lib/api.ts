@@ -160,6 +160,9 @@ export interface JoinRequest {
     calls: Array<{ to: string; selector: string; calldata: string[] }>;
   };
   signature: string[];
+  /** SNIP-9 version the wallet supports ("1" | "2"); the backend picks the
+   * matching execute_from_outside* selector. Detected via SNIP-5; absent ⇒ V2. */
+  version?: string;
 }
 
 /**

@@ -35,6 +35,7 @@ import {
 } from "../lib/persistence";
 import {
   buildOutsideExecutionTypedData,
+  detectSnip9Version,
   generateRandomSecret,
   outsideExecutionToWire,
   randomNonce,
@@ -147,7 +148,12 @@ export function useRegistration() {
         const secret = generateRandomSecret();
         const playerId = computePlayerId(secret);
 
-        // (2) build the SNIP-9 OutsideExecution typed data.
+        // (2) detect the wallet's SNIP-9 version (SNIP-5 supports_interface) so
+        //     we sign the matching typed data and the backend calls the matching
+        //     execute_from_outside* selector. Older accounts speak v1 only.
+        const version = await detectSnip9Version(account);
+
+        // (3) build the SNIP-9 OutsideExecution typed data.
         const nonce = randomNonce();
         const now = Math.floor(Date.now() / 1000);
         const executeAfter = now - 60; // tolerate small clock drift
@@ -160,6 +166,7 @@ export function useRegistration() {
           gameContract: ctx.gameContract,
           secret,
           chainId: ctx.chainId,
+          version,
         });
 
         // (3) wallet signs.
@@ -203,6 +210,7 @@ export function useRegistration() {
             wallet: walletAddress,
             outside_execution: oeWire,
             signature,
+            version,
           });
           setState({ status: "proving", data: null, error: null, proveDetail: "starting" });
           const proof = await proveLocally({
@@ -221,6 +229,7 @@ export function useRegistration() {
             wallet: walletAddress,
             outside_execution: oeWire,
             signature,
+            version,
             proof,
           });
         } else {
@@ -229,6 +238,7 @@ export function useRegistration() {
             wallet: walletAddress,
             outside_execution: oeWire,
             signature,
+            version,
           });
         }
         void api.poke(); // nudge the indexer so the new player shows fast

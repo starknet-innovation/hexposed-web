@@ -33,6 +33,11 @@ interface BuildArgs {
   secret: string;
   /** Chain id short-string, e.g. `"SN_MAIN"` or `"SN_SEPOLIA"`. */
   chainId: string;
+  /** SNIP-9 version the wallet speaks: `"2"` (revision-1 typed data, modern
+   * Argent/Braavos) or `"1"` (revision-0, older account classes). Determines
+   * both the SNIP-12 hash the wallet signs and the entrypoint the backend calls.
+   * Detect it with {@link detectSnip9Version}. */
+  version: "1" | "2";
 }
 
 /**
@@ -63,7 +68,35 @@ export function buildOutsideExecutionTypedData(args: BuildArgs): TypedData {
         calldata: [args.secret],
       },
     ],
-    "2",
+    args.version,
+  );
+}
+
+/**
+ * Detect which SNIP-9 OutsideExecution version the connected account supports,
+ * via SNIP-5 `supports_interface` (starknet.js's `getSnip9Version` does the
+ * interface-id checks for us). Returns `"2"` or `"1"`.
+ *
+ * Older Argent revisions expose only `execute_from_outside` (v1), not
+ * `execute_from_outside_v2`; signing/calling v2 against them reverts with
+ * ENTRYPOINT_NOT_FOUND. If detection itself fails (a legacy account without
+ * SNIP-5), we fall back to the common `"2"`; an account that explicitly
+ * supports neither throws so the UI can show a clear message.
+ */
+export async function detectSnip9Version(account: {
+  getSnip9Version: () => Promise<string>;
+}): Promise<"1" | "2"> {
+  let v: string;
+  try {
+    v = await account.getSnip9Version();
+  } catch {
+    return "2"; // SNIP-5 unavailable — assume the modern default
+  }
+  if (v === "1") return "1";
+  if (v === "2") return "2";
+  // OutsideExecutionVersion.UNSUPPORTED ("0").
+  throw new Error(
+    "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Argent or Braavos.",
   );
 }
 
@@ -81,7 +114,7 @@ export interface OutsideExecutionWire {
  * backend (`POST /v1/join`) expects. Computed alongside the typed data so the
  * two never drift.
  */
-export function outsideExecutionToWire(args: BuildArgs): OutsideExecutionWire {
+export function outsideExecutionToWire(args: Omit<BuildArgs, "version">): OutsideExecutionWire {
   return {
     caller: args.caller,
     nonce: args.nonce,
