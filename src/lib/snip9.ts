@@ -72,34 +72,6 @@ export function buildOutsideExecutionTypedData(args: BuildArgs): TypedData {
   );
 }
 
-/**
- * Detect which SNIP-9 OutsideExecution version the connected account supports,
- * via SNIP-5 `supports_interface` (starknet.js's `getSnip9Version` does the
- * interface-id checks for us). Returns `"2"` or `"1"`.
- *
- * Older Argent revisions expose only `execute_from_outside` (v1), not
- * `execute_from_outside_v2`; signing/calling v2 against them reverts with
- * ENTRYPOINT_NOT_FOUND. If detection itself fails (a legacy account without
- * SNIP-5), we fall back to the common `"2"`; an account that explicitly
- * supports neither throws so the UI can show a clear message.
- */
-export async function detectSnip9Version(account: {
-  getSnip9Version: () => Promise<string>;
-}): Promise<"1" | "2"> {
-  let v: string;
-  try {
-    v = await account.getSnip9Version();
-  } catch {
-    return "2"; // SNIP-5 unavailable — assume the modern default
-  }
-  if (v === "1") return "1";
-  if (v === "2") return "2";
-  // OutsideExecutionVersion.UNSUPPORTED ("0").
-  throw new Error(
-    "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Argent or Braavos.",
-  );
-}
-
 /** Wire-shape mirror of the backend's OutsideExecutionDto. */
 export interface OutsideExecutionWire {
   caller: string;

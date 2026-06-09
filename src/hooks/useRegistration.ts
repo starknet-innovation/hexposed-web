@@ -35,7 +35,6 @@ import {
 } from "../lib/persistence";
 import {
   buildOutsideExecutionTypedData,
-  detectSnip9Version,
   generateRandomSecret,
   outsideExecutionToWire,
   randomNonce,
@@ -148,10 +147,18 @@ export function useRegistration() {
         const secret = generateRandomSecret();
         const playerId = computePlayerId(secret);
 
-        // (2) detect the wallet's SNIP-9 version (SNIP-5 supports_interface) so
-        //     we sign the matching typed data and the backend calls the matching
+        // (2) detect the wallet's SNIP-9 version server-side (the browser can't
+        //     read the node directly — public nodes send no CORS headers). The
+        //     backend inspects the account's entry points. We then sign the
+        //     matching typed data and the backend calls the matching
         //     execute_from_outside* selector. Older accounts speak v1 only.
-        const version = await detectSnip9Version(account);
+        const { version: detected } = await api.snip9Version(walletAddress);
+        if (detected !== "1" && detected !== "2") {
+          throw new Error(
+            "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Argent or Braavos.",
+          );
+        }
+        const version: "1" | "2" = detected;
 
         // (3) build the SNIP-9 OutsideExecution typed data.
         const nonce = randomNonce();
