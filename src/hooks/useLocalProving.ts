@@ -31,7 +31,14 @@ export function useLocalProving(): LocalProving {
     if (!USE_REAL) return; // mock mode never proves for real
     let live = true;
     void detectDinner().then((d) => {
-      if (live) setDinner(d);
+      if (!live) return;
+      setDinner(d);
+      // Default ON when dinner is available and the user hasn't made an explicit
+      // choice yet (no stored preference). An explicit off ("0") is respected.
+      // Not persisted, so it stays a default rather than a committed choice.
+      if (d?.ready && localStorage.getItem(STORAGE_KEY) === null) {
+        setEnabledState(true);
+      }
     });
     return () => {
       live = false;
