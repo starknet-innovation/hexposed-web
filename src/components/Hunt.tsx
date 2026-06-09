@@ -113,10 +113,11 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
   const eliminated = targetStats?.eliminated ?? false;
   // Underdisclosed → can be knocked out permissionlessly via eliminate_player
   // (no secret needed). The threshold rises over time; 0 means nobody is below
-  // it yet. Requires a connected wallet (the knockout is broadcast from it).
+  // it yet. Visible to ANYONE watching (incl. spectators / non-players) — the
+  // contract is permissionless; acting just needs a connected wallet to
+  // broadcast (a walletless viewer is prompted to connect on click).
   const belowThreshold =
     !eliminated &&
-    !readOnly &&
     threshold !== undefined &&
     threshold > 0 &&
     targetStats != null &&
