@@ -29,6 +29,9 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
   const [sortKey, setSortKey] = useState<SortKey>("points");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const k = game ? BigInt(game.k) : 0n;
+  // Once the game has ended, scores are frozen — stop the client-side tick so
+  // points don't keep accruing past the end (the backend freezes too).
+  const gameEnded = game?.game_ended === true || game?.phase === "ended";
 
   const rows = useMemo(() => {
     const augmented = players.map((p) => {
@@ -46,7 +49,7 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
             count: p.disclosed_count,
             k,
             lastUpdateTs: p.last_update_ts,
-            isActive: p.status === "active",
+            isActive: p.status === "active" && !gameEnded,
           },
           nowSec,
         );
@@ -72,7 +75,7 @@ export function Leaderboard({ game, players, nowSec, meId, selectedId, onSelect 
       return sortDir === "asc" ? cmp : -cmp;
     });
     return sorted;
-  }, [players, sortKey, sortDir, k, nowSec]);
+  }, [players, sortKey, sortDir, k, nowSec, gameEnded]);
 
   const onHeader = (key: SortKey) => {
     if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));

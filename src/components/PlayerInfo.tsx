@@ -153,7 +153,8 @@ export function PlayerInfo({
           count,
           k,
           lastUpdateTs: meState.last_update_ts,
-          isActive: meState.status === "active",
+          // Freeze once the game has ended — no more accrual past the end.
+          isActive: meState.status === "active" && !gameEnded,
         },
         nowSec,
       )
