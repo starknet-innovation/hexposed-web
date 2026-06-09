@@ -92,8 +92,8 @@ export function SiteHeader({
           {muted ? "🔇" : "🔊"}
         </button>
 
-        {/* App-wide "prove on my laptop" toggle — only when a dinner companion
-            is detected. Sits next to the wallet controls. */}
+        {/* App-wide "prove on my laptop" toggle. Sits next to the wallet
+            controls; greyed out (with an install nudge) when no dinner. */}
         <div className="mr-3">
           <LocalProvingToggle
             dinner={dinner}

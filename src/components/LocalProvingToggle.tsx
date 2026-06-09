@@ -2,7 +2,8 @@
 // connect/disconnect). When a dinner companion is detected and ready, the
 // player can choose to prove locally (the proof never leaves their machine)
 // instead of on the backend; the choice applies app-wide (registration +
-// disclose) and is persisted. Renders nothing when no dinner is running.
+// disclose) and is persisted. When no dinner is running it still shows, but
+// greyed out and non-interactive, nudging the user to install dinner.
 
 export interface DinnerInfo {
   baseUrl: string;
@@ -23,41 +24,52 @@ interface Props {
 }
 
 export function LocalProvingToggle({ dinner, enabled, onToggle, disabled }: Props) {
-  if (!dinner) return null; // no companion running — nothing to offer
-  const mock = dinner.prover === "mock";
-  const off = disabled || !dinner.ready;
-  const on = enabled && dinner.ready;
-  const help = !dinner.ready
-    ? "dinner is running but has no prover configured — set a mainnet RPC + prover, then reload"
-    : mock
-      ? "dinner is in mock-prover mode — proofs won't verify on-chain; configure a real prover"
-      : `prove locally via dinner${dinner.version ? ` v${dinner.version}` : ""} — the proof never leaves your machine`;
+  const mock = dinner?.prover === "mock";
+  const ready = dinner?.ready === true;
+  // Disabled (and non-interactive) whenever there's no usable dinner.
+  const off = disabled || !ready;
+  const on = enabled && ready;
+  const help = !dinner
+    ? "Install Dinner to prove locally, all the cool kids do it"
+    : !dinner.ready
+      ? "dinner is running but has no prover configured — set a mainnet RPC + prover, then reload"
+      : mock
+        ? "dinner is in mock-prover mode — proofs won't verify on-chain; configure a real prover"
+        : `prove locally via dinner${dinner.version ? ` v${dinner.version}` : ""} — the proof never leaves your machine`;
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      disabled={off}
-      onClick={() => onToggle(!enabled)}
-      title={help}
-      className="flex items-center gap-2 text-xs uppercase tracking-widest select-none disabled:opacity-50 disabled:cursor-not-allowed"
-    >
-      <span className={on ? "text-accent" : "text-muted"}>
-        prove locally{on && mock ? " ⚠" : ""}
-      </span>
-      {/* track */}
-      <span
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
-          on ? "bg-accent/30 border-accent" : "bg-bg border-edge"
-        }`}
+    // The tooltip lives on the wrapper span: a *disabled* button suppresses
+    // hover events in most browsers, so its own `title` wouldn't show. The span
+    // is never disabled, so hovering the greyed-out control still reveals the
+    // "install dinner" nudge.
+    <span title={help} className="inline-flex">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        disabled={off}
+        onClick={() => {
+          if (!off) onToggle(!enabled);
+        }}
+        title={help}
+        className="flex items-center gap-2 text-xs uppercase tracking-widest select-none disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        {/* thumb */}
+        <span className={on ? "text-accent" : "text-muted"}>
+          prove locally{on && mock ? " ⚠" : ""}
+        </span>
+        {/* track */}
         <span
-          className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
-            on ? "translate-x-4 bg-accent" : "translate-x-1 bg-muted"
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+            on ? "bg-accent/30 border-accent" : "bg-bg border-edge"
           }`}
-        />
-      </span>
-    </button>
+        >
+          {/* thumb */}
+          <span
+            className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
+              on ? "translate-x-4 bg-accent" : "translate-x-1 bg-muted"
+            }`}
+          />
+        </span>
+      </button>
+    </span>
   );
 }
