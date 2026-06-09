@@ -13,7 +13,7 @@ import { WaitingPanel } from "./components/WaitingPanel";
 import { api, loadMe, saveMe } from "./lib/api";
 import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
-import { roundDisplay } from "./lib/rounds";
+import { joinWindowOpen, roundDisplay } from "./lib/rounds";
 import { useNowTick, usePolling } from "./hooks/usePolling";
 import { useMockVersion } from "./hooks/useMockStore";
 import { useLocalProving } from "./hooks/useLocalProving";
@@ -272,8 +272,14 @@ function App() {
   // A finished round shows its final ranking (read-only) regardless of wallet.
   const showFinalRanking = gameEnded;
   const showLanding = !showFinalRanking && !wallet.address;
-  const showRegister =
+  // Joins are only accepted while the round's threshold is 0 (REGISTRATION + the
+  // first epoch of PLAY). Once it's underway past that, an on-chain join reverts,
+  // so we must not invite registration — show a "closed" notice instead.
+  const joinOpen = !game || joinWindowOpen(game, nowSec);
+  const wantsToRegister =
     !showFinalRanking && wallet.address !== null && !isRegistered && !isReadOnly && !isWaitingForRound;
+  const showRegister = wantsToRegister && joinOpen;
+  const showJoinClosed = wantsToRegister && !joinOpen;
   // Wait either for a future round (legacy) or for the operator to start the
   // current round we're registered in.
   const showWaiting =
@@ -450,6 +456,25 @@ function App() {
                   error={reg.error}
                   registrationPhase={inRegistration}
                 />
+              ) : showJoinClosed ? (
+                <div className="h-full flex items-center justify-center p-8">
+                  <div className="max-w-md text-center space-y-4">
+                    <h2 className="text-ink text-lg uppercase tracking-widest">
+                      Registration closed
+                    </h2>
+                    <p className="text-muted text-sm leading-relaxed">
+                      Round {currentRound ?? round} is already underway — its join window
+                      has closed (the threshold has risen above 0), so you can no longer
+                      register for it. You can still watch it play out.
+                    </p>
+                    <Link
+                      to="/"
+                      className="inline-block px-5 py-2 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest"
+                    >
+                      Find an open round →
+                    </Link>
+                  </div>
+                </div>
               ) : null}
             </div>
 
