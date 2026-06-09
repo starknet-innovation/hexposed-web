@@ -37,11 +37,12 @@ export function LocalProvingToggle({ dinner, enabled, onToggle, disabled }: Prop
         ? "dinner is in mock-prover mode — proofs won't verify on-chain; configure a real prover"
         : `prove locally via dinner${dinner.version ? ` v${dinner.version}` : ""} — the proof never leaves your machine`;
   return (
-    // The tooltip lives on the wrapper span: a *disabled* button suppresses
-    // hover events in most browsers, so its own `title` wouldn't show. The span
-    // is never disabled, so hovering the greyed-out control still reveals the
-    // "install dinner" nudge.
-    <span title={help} className="inline-flex">
+    // The tooltip lives on the wrapper span: a *disabled* button still captures
+    // the pointer but shows no tooltip, so we set `pointer-events:none` on the
+    // disabled button (below) to let the hover fall through to this span — which
+    // is never disabled, so the "install dinner" nudge appears. The span also
+    // carries the not-allowed cursor in that state.
+    <span title={help} className={`inline-flex${off ? " cursor-not-allowed" : ""}`}>
       <button
         type="button"
         role="switch"
@@ -51,7 +52,7 @@ export function LocalProvingToggle({ dinner, enabled, onToggle, disabled }: Prop
           if (!off) onToggle(!enabled);
         }}
         title={help}
-        className="flex items-center gap-2 text-xs uppercase tracking-widest select-none disabled:opacity-50 disabled:cursor-not-allowed"
+        className="flex items-center gap-2 text-xs uppercase tracking-widest select-none disabled:opacity-50 disabled:pointer-events-none"
       >
         <span className={on ? "text-accent" : "text-muted"}>
           prove locally{on && mock ? " ⚠" : ""}
