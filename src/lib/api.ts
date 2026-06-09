@@ -327,6 +327,17 @@ export interface AutomationGame {
   active_player_count: number | null;
 }
 
+/** Operator wallet-signature authorization (see lib/operatorAuth.ts). Sent in
+ * the body of automation admin writes; the backend verifies it against the
+ * on-chain operator set. */
+export interface OperatorAuth {
+  wallet: string;
+  action: string;
+  nonce: string;
+  expires_at: number;
+  signature: string[];
+}
+
 /** `GET /v1/automation` — config + live pipeline status for the operator console. */
 export interface AutomationStatus {
   active: boolean;
@@ -431,24 +442,25 @@ const realApi = {
   /** Game automation: current config + live pipeline status (open read). */
   automation: () => get<AutomationStatus>("/v1/automation"),
   /** Operator-gated: set the automation config (activate / deactivate / edit
-   * template). `token` is the backend `OPERATOR_TOKEN` (Bearer). */
+   * template). Authorized by an operator wallet signature (`auth`). */
   setAutomation: (
     cfg: { active: boolean; anchor_ts: number; template: AutomationTemplate },
-    token: string,
+    auth: OperatorAuth,
   ) =>
     fetch(`${BASE}/v1/admin/automation`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-      body: JSON.stringify(cfg),
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...cfg, auth }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(`automation: HTTP ${r.status} ${await r.text()}`);
       return r.json() as Promise<AutomationStatus>;
     }),
   /** Operator-gated: clear a failure-pause and resume the controller. */
-  resumeAutomation: (token: string) =>
+  resumeAutomation: (auth: OperatorAuth) =>
     fetch(`${BASE}/v1/admin/automation/resume`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}` },
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ auth }),
     }).then(async (r) => {
       if (!r.ok) throw new Error(`automation/resume: HTTP ${r.status} ${await r.text()}`);
       return r.json() as Promise<AutomationStatus>;

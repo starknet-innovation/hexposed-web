@@ -16,6 +16,7 @@ import { useNowTick, usePolling } from "../hooks/usePolling";
 import { useWallet } from "../hooks/useWallet";
 import { api, type AutomationStatus, type FactoryInfo } from "../lib/api";
 import { abbrev } from "../lib/hex";
+import { signOperatorAuth } from "../lib/operatorAuth";
 
 const POLL_MS = 5000;
 
@@ -102,7 +103,11 @@ export function OperatorConsole() {
           account={wallet.account}
         />
 
-        <AutomationPanel />
+        <AutomationPanel
+          account={wallet.account}
+          isOperator={isOperator}
+          connectedWallet={connectedWallet}
+        />
 
         <RoundList
           info={info}
@@ -808,11 +813,18 @@ function fmtDur(sec: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-function AutomationPanel() {
+function AutomationPanel({
+  account,
+  isOperator,
+  connectedWallet,
+}: {
+  account: WalletAccount | null;
+  isOperator: boolean;
+  connectedWallet: string | null;
+}) {
   const { data: status } = usePolling<AutomationStatus>(() => api.automation(), POLL_MS, []);
   const nowSec = useNowTick(1000);
 
-  const [opToken, setOpToken] = useState(() => localStorage.getItem(OP_TOKEN_KEY) ?? "");
   // Template form — seeded once from the first status fetch, then user-owned so
   // polling doesn't clobber in-progress edits.
   const [epoch, setEpoch] = useState("300");
@@ -834,17 +846,14 @@ function AutomationPanel() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const onTokenChange = (t: string) => {
-    setOpToken(t);
-    localStorage.setItem(OP_TOKEN_KEY, t);
-  };
+  // Operators authorize by signing with their wallet (no shared token). The
+  // wallet must be connected and in the on-chain operator set.
+  const canAuthorize = account !== null && connectedWallet !== null && isOperator;
 
   const apply = useCallback(
     async (active: boolean) => {
-      if (!opToken) {
-        setMsg("Set the operator token first.");
-        return;
-      }
+      if (!account || !connectedWallet) return setMsg("Connect your operator wallet first.");
+      if (!isOperator) return setMsg("This wallet isn't a factory operator.");
       const e = parseInt(epoch, 10);
       const g = parseInt(growth, 10);
       const pl = parseInt(play, 10);
@@ -859,15 +868,16 @@ function AutomationPanel() {
         return setMsg("K must be an integer.");
       }
       setBusy(true);
-      setMsg(null);
+      setMsg("Sign the authorization in your wallet…");
       try {
+        const auth = await signOperatorAuth(account, connectedWallet, "automation:set");
         await api.setAutomation(
           {
             active,
             anchor_ts: utcInputToTs(anchor),
             template: { epoch_duration_secs: e, growth: g, k: kk, play_duration_secs: pl },
           },
-          opToken,
+          auth,
         );
         setMsg(
           active
@@ -880,22 +890,24 @@ function AutomationPanel() {
         setBusy(false);
       }
     },
-    [opToken, epoch, growth, k, play, anchor],
+    [account, connectedWallet, isOperator, epoch, growth, k, play, anchor],
   );
 
   const resume = useCallback(async () => {
-    if (!opToken) return setMsg("Set the operator token first.");
+    if (!account || !connectedWallet) return setMsg("Connect your operator wallet first.");
+    if (!isOperator) return setMsg("This wallet isn't a factory operator.");
     setBusy(true);
-    setMsg(null);
+    setMsg("Sign the authorization in your wallet…");
     try {
-      await api.resumeAutomation(opToken);
+      const auth = await signOperatorAuth(account, connectedWallet, "automation:resume");
+      await api.resumeAutomation(auth);
       setMsg("Resumed.");
     } catch (err) {
       setMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
-  }, [opToken]);
+  }, [account, connectedWallet, isOperator]);
 
   const active = status?.active ?? false;
   const draining = status?.draining ?? false;
@@ -915,9 +927,9 @@ function AutomationPanel() {
           </span>
           <button
             onClick={() => void apply(!active)}
-            disabled={busy || !opToken}
+            disabled={busy || !canAuthorize}
             className="px-4 py-1.5 bg-accent/20 hover:bg-accent/30 border border-accent text-accent rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
-            title={!opToken ? "Set the operator token to control automation" : ""}
+            title={!canAuthorize ? "Connect an operator wallet to control automation" : ""}
           >
             {busy ? "…" : active ? "Deactivate" : "Activate"}
           </button>
@@ -939,7 +951,7 @@ function AutomationPanel() {
           </p>
           <button
             onClick={() => void resume()}
-            disabled={busy || !opToken}
+            disabled={busy || !canAuthorize}
             className="px-4 py-1.5 bg-danger/20 hover:bg-danger/30 border border-danger text-danger rounded text-xs uppercase tracking-widest disabled:opacity-30"
           >
             Resume
@@ -968,23 +980,29 @@ function AutomationPanel() {
             Start times land on this grid (interpreted as UTC).
           </span>
         </label>
-        <label className="block space-y-1">
-          <span className="block text-muted text-xs uppercase tracking-widest">Operator token</span>
-          <input
-            type="password"
-            value={opToken}
-            onChange={(ev) => onTokenChange(ev.target.value)}
-            placeholder="OPERATOR_TOKEN"
-            className="w-full bg-bg border border-edge rounded px-3 py-2 text-ink font-mono text-sm focus:outline-none focus:border-accent"
-          />
-          <span className="block text-muted text-[11px]">Backend admin token. Saved locally.</span>
-        </label>
+        <div className="space-y-1">
+          <span className="block text-muted text-xs uppercase tracking-widest">Authorize as</span>
+          <div className="bg-bg border border-edge rounded px-3 py-2 text-sm font-mono">
+            {connectedWallet ? (
+              isOperator ? (
+                <span className="text-success">operator {abbrev(connectedWallet)} ✓</span>
+              ) : (
+                <span className="text-danger">{abbrev(connectedWallet)} — not an operator</span>
+              )
+            ) : (
+              <span className="text-muted">no wallet connected</span>
+            )}
+          </div>
+          <span className="block text-muted text-[11px]">
+            Each action is authorized by a signature from your operator wallet — no token.
+          </span>
+        </div>
       </div>
 
       <div className="flex items-center gap-3">
         <button
           onClick={() => void apply(active)}
-          disabled={busy || !opToken}
+          disabled={busy || !canAuthorize}
           className="px-5 py-2 bg-panel hover:bg-edge/40 border border-edge text-ink rounded text-xs uppercase tracking-widest disabled:opacity-30 disabled:cursor-not-allowed"
           title="Save the template (applies to games created from now on)"
         >

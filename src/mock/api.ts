@@ -275,7 +275,7 @@ export const mockApi = {
       anchor_ts: number;
       template: { epoch_duration_secs: number; growth: number; k: string; play_duration_secs: number };
     },
-    _token: string,
+    _auth: { wallet: string; action: string; nonce: string; expires_at: number; signature: string[] },
   ) {
     return {
       active: cfg.active,
@@ -291,7 +291,7 @@ export const mockApi = {
       upcoming: [],
     };
   },
-  async resumeAutomation(_token: string) {
+  async resumeAutomation(_auth: { wallet: string; action: string; nonce: string; expires_at: number; signature: string[] }) {
     return this.automation();
   },
 };
