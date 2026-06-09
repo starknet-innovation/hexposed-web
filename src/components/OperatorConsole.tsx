@@ -48,7 +48,7 @@ async function invoke(
   entrypoint: string,
   calldata: string[],
 ): Promise<string> {
-  // starknet.js's WalletAccount.execute on Argent/Braavos returns
+  // starknet.js's WalletAccount.execute on Ready/Braavos returns
   // { transaction_hash: string }.
   const res = (await account.execute({
     contractAddress: contract,
@@ -309,7 +309,7 @@ function OperatorSet({ info, connectedWallet, writesEnabled, account }: Operator
               <div className="flex items-center gap-2 shrink-0">
                 {rs.txHash && (
                   <a
-                    href={`https://voyager.online/tx/${rs.txHash}`}
+                    href={`https://starkscan.co/tx/${rs.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-muted text-xs font-mono"
@@ -370,12 +370,12 @@ function OperatorSet({ info, connectedWallet, writesEnabled, account }: Operator
           <p className="text-success text-xs font-mono">
             tx {abbrev(addState.txHash)} ↗{" "}
             <a
-              href={`https://voyager.online/tx/${addState.txHash}`}
+              href={`https://starkscan.co/tx/${addState.txHash}`}
               target="_blank"
               rel="noreferrer"
               className="underline"
             >
-              voyager
+              starkscan
             </a>
           </p>
         )}
@@ -537,7 +537,7 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
               <div className="flex items-center justify-end gap-2 pt-1">
                 {ss.txHash && (
                   <a
-                    href={`https://voyager.online/tx/${ss.txHash}`}
+                    href={`https://starkscan.co/tx/${ss.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-success text-xs font-mono"
@@ -567,7 +567,7 @@ function RoundList({ info, writesEnabled, account }: RoundListProps) {
                 )}
                 {cs.txHash && (
                   <a
-                    href={`https://voyager.online/tx/${cs.txHash}`}
+                    href={`https://starkscan.co/tx/${cs.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                     className="text-success text-xs font-mono"
@@ -755,7 +755,7 @@ function StartRoundForm({ info, writesEnabled, account }: StartRoundFormProps) {
           <span className="text-success text-xs font-mono">
             tx{" "}
             <a
-              href={`https://voyager.online/tx/${state.txHash}`}
+              href={`https://starkscan.co/tx/${state.txHash}`}
               target="_blank"
               rel="noreferrer"
               className="underline"

@@ -564,7 +564,7 @@ function DisclosingReal({
         </div>
         {txHash && (
           <a
-            href={`https://voyager.online/tx/${txHash}`}
+            href={`https://starkscan.co/tx/${txHash}`}
             target="_blank"
             rel="noreferrer"
             className="text-accent text-xs font-mono underline underline-offset-2 break-all"

@@ -22,6 +22,10 @@ interface Props {
    * returning a tx hash — i.e. while the proof is being generated. Shifts
    * button copy to "proving registration…". */
   joining?: boolean;
+  /** Whether the proof is generated locally (dinner) vs on the backend's remote
+   * prover. Only affects the `joining` button copy: "submitting…" when local
+   * (proof already done), "proving remotely…" otherwise. */
+  localProving?: boolean;
   /** True after /v1/join returns, while we wait for the join to show up
    * ACTIVE on-chain. We don't advance to the disclosure screen until then. */
   confirming?: boolean;
@@ -48,6 +52,7 @@ export function RegisterPanel({
   proving,
   proveDetail,
   joining,
+  localProving,
   confirming,
   joinTxHash,
   onCancel,
@@ -115,7 +120,9 @@ export function RegisterPanel({
             {confirming
               ? "confirming on-chain…"
               : joining
-                ? "submitting…"
+                ? localProving
+                  ? "submitting…"
+                  : "proving remotely…"
                 : proving
                   ? "proving on your laptop…"
                   : signing
@@ -138,7 +145,7 @@ export function RegisterPanel({
             <p className="text-muted text-xs font-mono break-all">
               tx{" "}
               <a
-                href={`https://voyager.online/tx/${joinTxHash}`}
+                href={`https://starkscan.co/tx/${joinTxHash}`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-accent underline underline-offset-2"

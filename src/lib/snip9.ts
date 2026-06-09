@@ -34,7 +34,7 @@ interface BuildArgs {
   /** Chain id short-string, e.g. `"SN_MAIN"` or `"SN_SEPOLIA"`. */
   chainId: string;
   /** SNIP-9 version the wallet speaks: `"2"` (revision-1 typed data, modern
-   * Argent/Braavos) or `"1"` (revision-0, older account classes). Determines
+   * Ready/Braavos) or `"1"` (revision-0, older account classes). Determines
    * both the SNIP-12 hash the wallet signs and the entrypoint the backend calls.
    * Detect it with {@link detectSnip9Version}. */
   version: "1" | "2";
@@ -45,7 +45,7 @@ interface BuildArgs {
  *
  * Delegates to starknet.js's canonical `outsideExecution.getTypedData` (SNIP-9
  * v2 / SNIP-12 revision 1) rather than hand-rolling the shape. Wallets
- * (Argent/Braavos) pre-validate a `signMessage` whose domain is
+ * (Ready/Braavos) pre-validate a `signMessage` whose domain is
  * `Account.execute_from_outside` against this exact schema before they'll
  * sign; a hand-rolled version that drifts even slightly (e.g. `u128`
  * timestamps emitted as quoted strings instead of numbers) is rejected with

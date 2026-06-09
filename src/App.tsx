@@ -450,6 +450,7 @@ function App() {
                   proving={reg.status === "proving"}
                   proveDetail={reg.proveDetail}
                   joining={reg.status === "joining"}
+                  localProving={lp.target !== null}
                   confirming={reg.status === "confirming"}
                   joinTxHash={reg.data?.joinTxHash}
                   onCancel={() => reg.clear(wallet.address ?? undefined, round)}

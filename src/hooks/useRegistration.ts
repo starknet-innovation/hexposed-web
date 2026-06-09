@@ -155,7 +155,7 @@ export function useRegistration() {
         const { version: detected } = await api.snip9Version(walletAddress);
         if (detected !== "1" && detected !== "2") {
           throw new Error(
-            "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Argent or Braavos.",
+            "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Ready or Braavos.",
           );
         }
         const version: "1" | "2" = detected;
