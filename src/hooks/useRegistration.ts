@@ -23,7 +23,7 @@
 // disclosure screen).
 
 import { useCallback, useState } from "react";
-import { hash, type WalletAccount } from "starknet";
+import { type WalletAccount } from "starknet";
 import { api } from "../lib/api";
 import { proveLocally } from "../lib/dinner";
 import { computePlayerId } from "../lib/poseidon";
@@ -39,19 +39,8 @@ import {
   outsideExecutionToWire,
   randomNonce,
 } from "../lib/snip9";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-
-/** How long to wait for the join tx to (pre)confirm before giving up. */
-const CONFIRM_TIMEOUT_MS = 120_000;
-const CONFIRM_POLL_MS = 2_000;
-
-interface ConfirmOutcome {
-  confirmed: boolean;
-  reverted: boolean;
-  reason: string | null;
-}
+import { pollTxStatus, shortReason } from "../lib/tx";
+import { normaliseSignature } from "../lib/signature";
 
 interface ReadyRegistration {
   walletAddress: string;
@@ -89,37 +78,6 @@ interface RegisterContext {
    * base URL (prepare → local prove → submit) instead of having the backend
    * prove. `network` is the dinner network key (`"mainnet"` | `"testnet"`). */
   localProving?: { baseUrl: string; network: string };
-}
-
-/**
- * Poll the join tx's status until it is at least *preconfirmed*
- * (PRE_CONFIRMED / ACCEPTED_ON_L2 / L1) — or reverts, or the timeout elapses.
- * Preconfirmation is much faster than full L2 inclusion, and polling the tx
- * (rather than the player read) also surfaces an on-chain revert (e.g. 'Join
- * window closed') so we can show a real reason instead of timing out.
- */
-async function waitForTx(txHash: string): Promise<ConfirmOutcome> {
-  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    try {
-      const s = await api.txStatus(txHash);
-      if (s.reverted) return { confirmed: false, reverted: true, reason: s.failure_reason };
-      if (s.confirmed) return { confirmed: true, reverted: false, reason: null };
-    } catch {
-      // transient read error (or hash not surfaced yet) — keep polling.
-    }
-    await sleep(CONFIRM_POLL_MS);
-  }
-  return { confirmed: false, reverted: false, reason: null };
-}
-
-/** One-line summary of a revert reason for the register screen. */
-function shortReason(reason: string | null): string {
-  if (!reason) return "unknown reason";
-  // Surface the contract's felt-encoded assert string if present (e.g.
-  // 'Join window closed'); otherwise fall back to a trimmed first line.
-  const m = reason.match(/'([^']+)'/);
-  return m ? m[1] : reason.split("\n")[0].slice(0, 120);
 }
 
 export function useRegistration() {
@@ -266,7 +224,7 @@ export function useRegistration() {
         // (6) Wait for the join tx to (pre)confirm before moving the user to
         // the disclosure screen. Until then we sit in `confirming`.
         setState({ status: "confirming", data, error: null });
-        const r = await waitForTx(result.tx_hash);
+        const r = await pollTxStatus(result.tx_hash);
         if (r.confirmed) {
           saveRegistration({ ...stored, joinTxHash: result.tx_hash, confirmed: true });
           setState({ status: "ready", data, error: null });
@@ -285,7 +243,7 @@ export function useRegistration() {
             data,
             error:
               `Join submitted (tx ${result.tx_hash.slice(0, 10)}…) but not confirmed ` +
-              `within ${Math.round(CONFIRM_TIMEOUT_MS / 1000)}s. It may still land — reload to re-check.`,
+              `within 120s. It may still land — reload to re-check.`,
           });
         }
       } catch (e: unknown) {
@@ -339,7 +297,7 @@ export function useRegistration() {
           });
           return;
         }
-        const r = await waitForTx(found.joinTxHash);
+        const r = await pollTxStatus(found.joinTxHash);
         if (r.confirmed) {
           saveRegistration({ ...found, confirmed: true });
           setState({ status: "ready", data, error: null });
@@ -370,31 +328,3 @@ export function useRegistration() {
 
   return { ...state, register, restoreFromStorage, clear };
 }
-
-export type Registration = ReadyRegistration;
-
-/**
- * Normalise the wallet's signature into an array of **hex** felts.
- *
- * Wallets return signature components as bigints / decimal strings, but the
- * backend parses every felt with `Felt::from_hex` (consistent with the rest of
- * the payload). `BigInt(x)` accepts decimal, hex, number, or bigint, so this
- * canonicalises whatever shape the wallet hands back to `0x…`.
- */
-function toHexFelt(x: unknown): string {
-  return "0x" + BigInt(x as string | number | bigint).toString(16);
-}
-
-function normaliseSignature(sig: unknown): string[] {
-  if (Array.isArray(sig)) return sig.map(toHexFelt);
-  if (typeof sig === "object" && sig !== null) {
-    const obj = sig as { r?: unknown; s?: unknown; signature?: unknown };
-    if (Array.isArray(obj.signature)) return obj.signature.map(toHexFelt);
-    if (obj.r !== undefined && obj.s !== undefined) return [toHexFelt(obj.r), toHexFelt(obj.s)];
-  }
-  throw new Error("unexpected signature shape from wallet");
-}
-
-// Touch the import so unused-vars stays quiet — hash is re-exported from
-// snip9; this hook doesn't compute selectors directly.
-void hash;

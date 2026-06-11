@@ -4,6 +4,7 @@ import type { AnonymityDto, GameInfo, LeaderboardEntry, PlayerDto } from "../lib
 import { proveLocally } from "../lib/dinner";
 import { addressNibbles, fmtNum } from "../lib/hex";
 import { liveScore, ratePerMin } from "../lib/score";
+import { pollTxStatus, shortReason } from "../lib/tx";
 
 interface Props {
   game: GameInfo | null;
@@ -26,7 +27,6 @@ interface Props {
    * companion at this base URL (prepare → local prove → submit) instead of the
    * backend's async prove job. Mirrors registration's local-proving path. */
   localProving?: { baseUrl: string; network: string } | null;
-  onEditMe: () => void;
   /**
    * V0: connected wallet is joined on-chain but the disclose key (`secret`)
    * isn't in this browser. Renders a banner; disclose still wires up but
@@ -35,43 +35,11 @@ interface Props {
   readOnly?: boolean;
 }
 
-/**
- * Pending-disclose state, mirroring Hunt's `Identifying` pacing: the user
- * clicks Disclose, we wait ~10–12 s (visible countdown), then actually apply
- * the disclosure. Keeps the "feels real" feel — disclosures aren't free.
- */
+/** Disclose progress: prove (backend) → confirm (poll the tx). */
 type DiscloseState =
   | { kind: "idle" }
-  // Mock pacing: a fixed-duration fake wait.
-  | { kind: "pending"; positions: number[]; deadline: number }
-  // Real flow: prove (backend) → confirm (poll the tx).
   | { kind: "working"; positions: number[]; phase: "proving" | "confirming"; txHash?: string }
   | { kind: "error"; message: string };
-
-/** Poll a disclose tx until it (pre)confirms or reverts (mirrors join). */
-async function pollDiscloseTx(
-  hash: string,
-): Promise<{ reverted: boolean; reason: string | null }> {
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    try {
-      const s = await api.txStatus(hash);
-      if (s.reverted) return { reverted: true, reason: s.failure_reason };
-      if (s.confirmed) return { reverted: false, reason: null };
-    } catch {
-      // transient — keep polling
-    }
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-  return { reverted: false, reason: null };
-}
-
-/** Distil a contract revert reason to its felt-encoded assert string. */
-function shortReason(reason: string | null): string {
-  if (!reason) return "unknown reason";
-  const m = reason.match(/'([^']+)'/);
-  return m ? m[1] : reason.split("\n")[0].slice(0, 120);
-}
 
 export function PlayerInfo({
   game,
@@ -83,7 +51,6 @@ export function PlayerInfo({
   discloseSecret = null,
   round,
   localProving,
-  onEditMe,
   readOnly = false,
 }: Props) {
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -91,10 +58,10 @@ export function PlayerInfo({
   const [previewing, setPreviewing] = useState(false);
   const [discloseState, setDiscloseState] = useState<DiscloseState>({ kind: "idle" });
 
-  // Switching impersonation in mock mode (or changing identity in real mode)
-  // should drop any in-progress digit selection — otherwise positions from the
-  // previous player's grid would carry over. Also cancels any pending disclose
-  // so we don't end up writing to a now-stale handle.
+  // Changing identity (e.g. navigating between rounds) should drop any
+  // in-progress digit selection — otherwise positions from the previous
+  // player's grid would carry over. Also cancels any pending disclose so we
+  // don't end up writing to a now-stale handle.
   useEffect(() => {
     setSelected(new Set());
     setPreview(null);
@@ -184,11 +151,11 @@ export function PlayerInfo({
   };
 
   const onDisclose = () => {
-    if (discloseState.kind === "pending" || discloseState.kind === "working") return;
+    if (discloseState.kind === "working") return;
     const positions = [...selected];
     if (positions.length === 0) return;
 
-    // Real mode: backend proves prove_disclose + submits disclose_digits; we
+    // Backend proves prove_disclose + submits disclose_digits; we
     // poll the tx to confirmation, then let the polling refresh the grid.
     if (discloseSecret) {
       setDiscloseState({ kind: "working", positions, phase: "proving" });
@@ -251,7 +218,7 @@ export function PlayerInfo({
           if (!txHash) throw new Error("disclose timed out");
           void api.poke(); // nudge the indexer so the reddened digits show fast
           setDiscloseState({ kind: "working", positions, phase: "confirming", txHash });
-          const outcome = await pollDiscloseTx(txHash);
+          const outcome = await pollTxStatus(txHash);
           if (outcome.reverted) {
             setDiscloseState({
               kind: "error",
@@ -274,7 +241,7 @@ export function PlayerInfo({
     }
   };
 
-  const disclosing = discloseState.kind === "pending" || discloseState.kind === "working";
+  const disclosing = discloseState.kind === "working";
 
   const currentSet = myAnonymity?.candidate_count;
   const previewSet = preview?.candidate_count;
@@ -288,12 +255,6 @@ export function PlayerInfo({
             player_id {me.player_id.slice(0, 10)}…{me.player_id.slice(-4)}
           </p>
         </div>
-        <button
-          onClick={onEditMe}
-          className="text-xs text-muted hover:text-ink underline underline-offset-2"
-        >
-          change identity
-        </button>
       </header>
 
       {readOnly && (
@@ -407,14 +368,6 @@ export function PlayerInfo({
         </div>
       )}
 
-      {!eliminated && discloseState.kind === "pending" && (
-        <Disclosing
-          count={discloseState.positions.length}
-          deadline={discloseState.deadline}
-          nowSec={nowSec}
-        />
-      )}
-
       {!eliminated && discloseState.kind === "working" && (
         <DisclosingReal
           count={discloseState.positions.length}
@@ -480,38 +433,7 @@ function congratsFor(rank: number, total: number): string {
   return "Solid showing.";
 }
 
-function Disclosing({
-  count,
-  deadline,
-  nowSec,
-}: {
-  count: number;
-  /** Wall-clock ms at which the disclosure completes. */
-  deadline: number;
-  /** Fractional unix seconds, already ticking from the parent. */
-  nowSec: number;
-}) {
-  // Math.ceil so we count "10, 9, …, 1" rather than landing on 0 for nearly a
-  // full second before the disclose actually applies. Mirrors Hunt's Identifying.
-  const remaining = Math.max(0, Math.ceil(deadline / 1000 - nowSec));
-  return (
-    <div className="mt-6 flex items-center gap-4">
-      <div className="relative w-12 h-12 flex items-center justify-center">
-        <div className="absolute inset-0 rounded-full border-4 border-edge"></div>
-        <div className="absolute inset-0 rounded-full border-4 border-accent border-t-transparent animate-spin"></div>
-        <span className="relative font-mono text-base text-ink tabular-nums">{remaining}</span>
-      </div>
-      <div>
-        <div className="text-ink uppercase tracking-widest text-sm">Disclosing…</div>
-        <div className="text-muted text-xs font-mono mt-0.5">
-          {count} digit{count === 1 ? "" : "s"} pending
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Real-mode disclose progress: prove (backend) → confirm (poll tx). No fixed
+/** Disclose progress: prove (backend) → confirm (poll tx). No fixed
  * countdown — proving takes a variable time — so we show an indeterminate
  * spinner with the current phase and (once submitted) a tx link. */
 function DisclosingReal({

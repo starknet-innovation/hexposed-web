@@ -11,6 +11,7 @@
 // hash against starknet.js (see hexposed-backend/src/operator_auth.rs).
 
 import type { TypedData, WalletAccount } from "starknet";
+import { normaliseSignature } from "./signature";
 
 /** Must match backend `operator_auth::DOMAIN_CHAIN_ID`. V0 is mainnet-only. */
 const CHAIN_ID = "SN_MAIN";
@@ -60,20 +61,6 @@ function authTypedData(
     domain: { name: "Hexposed Automation", version: "1", chainId: CHAIN_ID, revision: "1" },
     message: { action, wallet, nonce, expires_at: expiresAt.toString() },
   };
-}
-
-function toHexFelt(x: unknown): string {
-  return "0x" + BigInt(x as string | number | bigint).toString(16);
-}
-
-function normaliseSignature(sig: unknown): string[] {
-  if (Array.isArray(sig)) return sig.map(toHexFelt);
-  if (typeof sig === "object" && sig !== null) {
-    const o = sig as { r?: unknown; s?: unknown; signature?: unknown };
-    if (Array.isArray(o.signature)) return o.signature.map(toHexFelt);
-    if (o.r !== undefined && o.s !== undefined) return [toHexFelt(o.r), toHexFelt(o.s)];
-  }
-  throw new Error("unexpected signature shape from wallet");
 }
 
 /**

@@ -6,11 +6,10 @@ import { Landing } from "./components/Landing";
 import { Leaderboard } from "./components/Leaderboard";
 import { PlayerInfo } from "./components/PlayerInfo";
 import { RegisterPanel } from "./components/RegisterPanel";
-import { SetMe } from "./components/SetMe";
 import { SiteHeader } from "./components/SiteHeader";
 import type { HeaderRound } from "./components/SiteHeader";
 import { WaitingPanel } from "./components/WaitingPanel";
-import { api, loadMe, saveMe } from "./lib/api";
+import { api } from "./lib/api";
 import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { joinWindowOpen, roundDisplay } from "./lib/rounds";
@@ -21,6 +20,9 @@ import { useWallet } from "./hooks/useWallet";
 import { useGameSounds } from "./hooks/useGameSounds";
 import { initSoundUnlock } from "./lib/sounds";
 import { ratePerMin } from "./lib/score";
+
+/** No identity — used before a wallet user is registered or recognized on-chain. */
+const NO_ME: Me = { player_id: "0x0", address: "0x0" };
 
 function App() {
   // One round per route: `/:round`. Everything below is scoped to this round
@@ -37,12 +39,6 @@ function App() {
   // disclose. `lp.target` is null ⇒ prove on the backend.
   const lp = useLocalProving();
 
-  // Base `me` comes from localStorage (or the AdminBar identity editor). When
-  // the wallet user is actively in their registered round, the effective `me`
-  // is overridden below to the derived round-secret address.
-  const [baseMe, setBaseMe] = useState<Me>(loadMe);
-
-  const [editing, setEditing] = useState(false);
   const [huntTargetId, setHuntTargetId] = useState<string | null>(null);
 
   const nowSec = useNowTick(250);
@@ -130,8 +126,9 @@ function App() {
     !!wallet.address && !!onChainPlayer && reg.status === "idle";
 
   // When the user is actively playing in their registered round, the derived
-  // address is their identity; otherwise fall back to the impersonation-driven
-  // base. Memoised so the polls below get a stable identity object.
+  // address is their identity; in read-only mode it's their on-chain player;
+  // otherwise there's no identity (not registered / not connected). Memoised so
+  // the polls below get a stable identity object.
   const me = useMemo<Me>(() => {
     if (isInOwnRound) {
       // `derivedAddress` is the secret — what hunters disclose nibbles of (so
@@ -147,8 +144,8 @@ function App() {
       // does, and it will render placeholders when address is the player_id.
       return { player_id: onChainPlayer.player_id, address: onChainPlayer.player_id };
     }
-    return baseMe;
-  }, [isInOwnRound, isReadOnly, onChainPlayer, reg.data, baseMe]);
+    return NO_ME;
+  }, [isInOwnRound, isReadOnly, onChainPlayer, reg.data]);
 
   const { data: meState } = usePolling<PlayerDto>(
     () => api.playerRound(round, me.player_id),
@@ -169,10 +166,8 @@ function App() {
     [round, huntTargetId],
   );
 
-  // On "/" without a wallet, `me` is the mock-impersonated default (Alice) —
-  // but the visitor isn't actually any player, so we shouldn't apply the
-  // "can't hunt yourself" gates. The guard only matters once a wallet is
-  // connected.
+  // Without a wallet there's no "me", so the "can't hunt yourself" gates don't
+  // apply. They only matter once a wallet is connected.
   const meIsSelf = wallet.address !== null;
 
   // Hunting yourself is meaningless — drop the target if it matches `me`.
@@ -183,13 +178,6 @@ function App() {
   const onSelectPlayer = (id: string) => {
     if (meIsSelf && id === me.player_id) return;
     setHuntTargetId(id);
-  };
-
-  const onSaveMe = (m: Me) => {
-    saveMe(m);
-    setBaseMe(m);
-    setEditing(false);
-    setHuntTargetId(null);
   };
 
   const onRegisterClick = () => {
@@ -237,8 +225,7 @@ function App() {
   // V0 registration phase: the game is created in REGISTRATION and only enters
   // PLAY when the operator triggers it. A player registered for the current
   // round still can't disclose until then, so they wait. `play_started` is
-  // optional (the mock omits it) — treat a missing value as "play started" so
-  // mock mode behaves exactly as before.
+  // optional — a missing value is treated as "play started" (not in registration).
   const inRegistration = game?.play_started === false;
   const gameEnded = game?.game_ended === true;
   const registeredForCurrent = isInOwnRound || isReadOnly;
@@ -263,7 +250,7 @@ function App() {
   // Top-bar rounds: one line per OPEN round (not ended) from the factory. Each
   // round's live threshold is computed client-side from its start_timestamp +
   // epoch params so it ticks with `nowSec`. Falls back to a single line from
-  // the active game when the factory isn't available (e.g. mock mode).
+  // the active game when the factory isn't available.
   const headerRounds = useMemo<HeaderRound[]>(() => {
     const open = (factoryInfo?.rounds ?? []).filter((r) => !r.game_ended);
     if (open.length > 0) {
@@ -278,7 +265,7 @@ function App() {
           threshold: d.threshold,
         }));
     }
-    // Fallback: single line from this round's game (mock / factory unavailable).
+    // Fallback: single line from this round's game (factory unavailable).
     if (game) {
       return [
         {
@@ -345,7 +332,6 @@ function App() {
               round={round}
               discloseSecret={isInOwnRound && reg.data ? reg.data.derivedAddress : null}
               localProving={lp.target}
-              onEditMe={() => setEditing(true)}
               readOnly={isReadOnly}
             />
           </div>
@@ -483,10 +469,6 @@ function App() {
             />
           </div>
         </div>
-      )}
-
-      {editing && showGameGrid && (
-        <SetMe initial={me} onSave={onSaveMe} onCancel={() => setEditing(false)} />
       )}
 
       {lbErr && <ErrorBar message={lbErr} />}

@@ -13,8 +13,8 @@ export interface GameInfo {
   game_ended: boolean;
   /**
    * V0 registration phase: `false` while the game is in REGISTRATION (the
-   * operator hasn't started play yet). Optional because the mock doesn't set
-   * it — treat a missing value as "play started" so the mock behaves as before.
+   * operator hasn't started play yet). Optional for resilience — a missing
+   * value is treated as "play started".
    */
   play_started?: boolean;
   /**
@@ -23,18 +23,14 @@ export interface GameInfo {
    */
   phase?: "registration" | "play" | "ended";
   winner: string;
-  /**
-   * Current minimum required disclosure count. Optional because the real
-   * backend's /v1/game payload doesn't expose it yet; the mock populates it
-   * so the threshold-countdown UI can render.
-   */
+  /** Current minimum required disclosure count (computed by the backend).
+   * Optional for resilience. */
   threshold?: number;
-  /** Wall-clock unix seconds at which `threshold` next rises. Same optionality as above. */
+  /** Wall-clock unix seconds at which `threshold` next rises. Optional. */
   next_threshold_at?: number;
   /**
-   * Total starting anonymity-set size (players + decoys in the mock). Drives
-   * the "You were one in X" copy in PlayerInfo. Optional — same reason as
-   * the threshold fields above.
+   * Total starting anonymity-set size (players + decoys). Drives the "You were
+   * one in X" copy in PlayerInfo. Optional.
    */
   roster_size?: number;
   /**
@@ -46,9 +42,8 @@ export interface GameInfo {
   /** 1-based round counter; bumps every round restart. Same optionality story. */
   round_number?: number;
   /**
-   * V0: address of this round's `HexposedPoints` (soulbound ERC20). Optional
-   * because the legacy mock GameInfo doesn't include it; the V0 backend always
-   * sets it from the contract's `game_info().points`.
+   * V0: address of this round's `HexposedPoints` (soulbound ERC20). The backend
+   * sets it from the contract's `game_info().points`; optional for resilience.
    */
   points?: string;
 }
@@ -72,11 +67,9 @@ export interface LeaderboardEntry {
    */
   revealed_secret?: string | null;
   /**
-   * Last flush timestamp (unix seconds). Optional because the real backend's
-   * /v1/leaderboard payload doesn't (yet) include it; the in-browser mock
-   * populates it so the leaderboard's client-side tick stays in sync with
-   * PlayerInfo. When missing, consumers should fall back to the polled
-   * `live_score` directly and skip client-side extrapolation.
+   * Last flush timestamp (unix seconds). Optional: when missing, consumers
+   * should fall back to the polled `live_score` directly and skip client-side
+   * extrapolation.
    */
   last_update_ts?: number;
 }
@@ -105,12 +98,6 @@ export interface AnonymityDto {
   extra: [number, number][];
   candidates: string[] | null;
   candidate_count: number | null;
-}
-
-export interface RosterDto {
-  published: boolean;
-  size: number;
-  addresses: string[] | null;
 }
 
 // ── Fetchers ──────────────────────────────────────────────────────────────────
@@ -353,15 +340,9 @@ export interface AutomationStatus {
 }
 
 const realApi = {
-  game: () => get<GameInfo>("/v1/game"),
-  player: (id: string) => get<PlayerDto>(`/v1/player/${id}`),
-  leaderboard: () => get<Leaderboard>("/v1/leaderboard"),
-  anonymity: (id: string) => get<AnonymityDto>(`/v1/anonymity/${id}`),
   anonymityPreview: (player_id: string, extra: [number, number][]) =>
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra }),
-  roster: () => get<RosterDto>("/v1/roster"),
   // ── Round-scoped reads (one round per route) ──────────────────────────────
-  gameRound: (round: number) => get<GameInfo>(`/v1/round/${round}`),
   playerRound: (round: number, id: string) =>
     get<PlayerDto>(`/v1/round/${round}/player/${id}`),
   leaderboardRound: (round: number) =>
@@ -370,7 +351,6 @@ const realApi = {
     get<AnonymityDto>(`/v1/round/${round}/anonymity/${id}`),
   anonymityPreviewRound: (round: number, player_id: string, extra: [number, number][]) =>
     postJson<AnonymityDto>("/v1/anonymity/preview", { player_id, extra, round }),
-  rosterRound: (round: number) => get<RosterDto>(`/v1/round/${round}/roster`),
   /**
    * V0 wallet-in-proof: posts the user-signed SNIP-9 OutsideExecution
    * wrapping `game.prove_join(secret)`. Backend wraps in a relayer outer
@@ -409,10 +389,6 @@ const realApi = {
    * backend verifies it and relays Tx B, returning the tx hash directly. */
   discloseSubmit: (req: DiscloseSubmitRequest) =>
     postJson<DiscloseDone>("/v1/disclose/submit", req),
-  /** V0: snipe — `identify_player(claimed_secret, target)` (relayer-submitted,
-   * no proof). `round` defaults to the active round. Returns `{tx_hash}`. */
-  identify: (req: { claimed_secret: string; target_player_id: string; round?: number }) =>
-    postJson<{ tx_hash: string }>("/v1/identify", req),
   /** Nudge the backend indexer to poll immediately — call right after a write tx
    * returns a hash so its on-chain effect surfaces in a couple seconds instead of
    * at the next indexer interval. Best-effort, fire-and-forget. */
@@ -422,8 +398,6 @@ const realApi = {
   txStatus: (hash: string) => get<TxStatus>(`/v1/tx/${hash}`),
   /** V0: factory address + operator set + round list, for `/operator`. */
   factory: () => get<FactoryInfo>("/v1/factory"),
-  /** Off-chain auto-start schedule: round → unix start ts. */
-  schedule: () => get<Record<string, number>>("/v1/schedule"),
   /** Operator-gated: set (or clear, with `start_at: null`) a round's auto-start
    * time. `token` is the backend `OPERATOR_TOKEN` (Bearer). */
   scheduleStart: (round: number, start_at: number | null, token: string) =>
@@ -466,37 +440,10 @@ const realApi = {
 export const api = realApi;
 
 // ── Identity (the local user) ─────────────────────────────────────────────────
-//
-// The browser remembers who "me" is locally. For MVP this is just a player_id +
-// address pair the user sets; real wallet/burner-key integration is a separate
-// piece. Pre-filled to the live mainnet player so the demo works out of the box.
+// `me` is derived at runtime: the registered round-secret identity, the
+// on-chain player (read-only), or none. See `App.tsx`.
 
 export interface Me {
   player_id: string;
   address: string;
-}
-
-const ME_KEY = "hexposed.me";
-// V0: `address` is conceptually the player's 252-bit secret — the value
-// hunters disclose nibbles of (was a Starknet address in the pre-V0 contract).
-// Pre-filled to the only player on the live mainnet V0 round 1, who has
-// already self-eliminated; the demo lands on the post-elimination state.
-export const defaultMe: Me = {
-  player_id: "0x02b3c1695fcb32dbb77e3af0269291e795a94da5db208dd6955c6955361d2c75",
-  address: "0x012345678901234567890123456789012345678901234567890123456789012",
-};
-
-export function loadMe(): Me {
-  try {
-    const raw = localStorage.getItem(ME_KEY);
-    if (!raw) return defaultMe;
-    const m = JSON.parse(raw) as Me;
-    if (!m.player_id || !m.address) return defaultMe;
-    return m;
-  } catch {
-    return defaultMe;
-  }
-}
-export function saveMe(m: Me) {
-  localStorage.setItem(ME_KEY, JSON.stringify(m));
 }

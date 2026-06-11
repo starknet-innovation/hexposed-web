@@ -1,6 +1,6 @@
 // Public landing page shown at "/" before a wallet is connected. Renders the
-// site SiteHeader (no AdminBar) above, this body in the middle. Once the
-// wallet is connected, App swaps this for the game grid.
+// SiteHeader above, this body in the middle. Once the wallet is connected, App
+// swaps this for the game grid.
 
 import { useMemo } from "react";
 import type { GameInfo, LeaderboardEntry } from "../lib/api";

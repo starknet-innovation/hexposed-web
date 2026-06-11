@@ -7,7 +7,7 @@ export type RoundPhase = "registration" | "play" | "ended";
 
 export interface RoundDisplay {
   roundNumber: number;
-  /** `undefined` when the backend doesn't report `play_started` (mock). */
+  /** `undefined` when the backend doesn't report `play_started`. */
   phase?: RoundPhase;
   gameEnded: boolean;
   /** Registered count (REGISTRATION) / alive count (PLAY). */
@@ -33,11 +33,11 @@ export interface JoinWindowFields {
  * the FIRST epoch of PLAY. Once the threshold rises above 0, an on-chain join
  * reverts ("Join window closed"), so the UI must stop inviting registration.
  *
- * `play_started === undefined` (mock mode) is treated as open so the mock UX is
- * unchanged; an ended round is always closed. */
+ * `play_started === undefined` (timing not yet known) is treated as open; an
+ * ended round is always closed. */
 export function joinWindowOpen(r: JoinWindowFields, nowSec: number): boolean {
   if (r.game_ended) return false;
-  if (r.play_started !== true) return true; // REGISTRATION, or mock (undefined)
+  if (r.play_started !== true) return true; // REGISTRATION (or play_started unknown)
   // PLAY: joinable only while the live threshold is still 0.
   if (!r.start_timestamp || !r.epoch_duration_seconds) return true; // no timing — don't block
   const epochs = Math.max(0, Math.floor((nowSec - r.start_timestamp) / r.epoch_duration_seconds));

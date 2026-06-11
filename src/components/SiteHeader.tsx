@@ -1,4 +1,4 @@
-// Top-of-page site chrome (separate from the mock-mode AdminBar).
+// Top-of-page site chrome.
 //
 // Row 1: the "Hexposed" brand (left) + wallet connect/disconnect (right).
 // Row 2+: one line per OPEN round — round number, phase status, player count,
@@ -16,10 +16,10 @@ import { LocalProvingToggle } from "./LocalProvingToggle";
 import type { DinnerInfo } from "./LocalProvingToggle";
 
 /** One open round's display state, computed by App from `/v1/factory` (or the
- * active-game fallback in mock mode). */
+ * active-game fallback). */
 export interface HeaderRound {
   roundNumber: number;
-  /** `undefined` in mock (phase not served) — rendered without a status badge. */
+  /** `undefined` when the phase isn't known — rendered without a status badge. */
   phase?: "registration" | "play" | "ended";
   /** Registered count (REGISTRATION) / alive count (PLAY). */
   playerCount?: number;
@@ -28,7 +28,7 @@ export interface HeaderRound {
   totalPlayers?: number;
   /** Live disclosure threshold; only shown in PLAY. */
   threshold?: number;
-  /** Unix seconds at which the round ends (mock-only flavour). */
+  /** Unix seconds at which the round ends, when known. */
   roundEndsAt?: number;
 }
 

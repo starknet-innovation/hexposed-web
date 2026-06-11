@@ -5,29 +5,7 @@ import type { AnonymityDto } from "../lib/api";
 import { abbrev, addressNibbles, fmtNum } from "../lib/hex";
 import { computePlayerId } from "../lib/poseidon";
 import { useNowTick } from "../hooks/usePolling";
-
-/** Poll a snipe tx until it (pre)confirms or reverts. */
-async function pollTx(hash: string): Promise<{ reverted: boolean; reason: string | null }> {
-  const deadline = Date.now() + 120_000;
-  while (Date.now() < deadline) {
-    try {
-      const s = await api.txStatus(hash);
-      if (s.reverted) return { reverted: true, reason: s.failure_reason };
-      if (s.confirmed) return { reverted: false, reason: null };
-    } catch {
-      // transient — keep polling
-    }
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-  return { reverted: false, reason: null };
-}
-
-/** Distil a contract revert reason to its felt-encoded assert string. */
-function shortReason(reason: string | null): string {
-  if (!reason) return "unknown reason";
-  const m = reason.match(/'([^']+)'/);
-  return m ? m[1] : reason.split("\n")[0].slice(0, 120);
-}
+import { pollTxStatus, shortReason } from "../lib/tx";
 
 /** Felt equality regardless of hex padding / case. */
 function eqFelt(a: string, b: string): boolean {
@@ -156,7 +134,7 @@ export function Hunt({ targetId, anonymity, targetStats, readOnly = false, accou
         const txHash = res.transaction_hash;
         void api.poke(); // nudge the indexer so "taken out" shows fast
         setState({ kind: "sniping", address, txHash });
-        const outcome = await pollTx(txHash);
+        const outcome = await pollTxStatus(txHash);
         if (outcome.reverted) {
           setState({ kind: "error", address, message: `Snipe reverted on-chain: ${shortReason(outcome.reason)}.` });
           return;
@@ -187,7 +165,7 @@ export function Hunt({ targetId, anonymity, targetStats, readOnly = false, accou
         const txHash = res.transaction_hash;
         void api.poke();
         setState({ kind: "knockout", txHash });
-        const outcome = await pollTx(txHash);
+        const outcome = await pollTxStatus(txHash);
         if (outcome.reverted) {
           setState({ kind: "error", address: targetId, message: `Knock-out reverted on-chain: ${shortReason(outcome.reason)}.` });
           return;
