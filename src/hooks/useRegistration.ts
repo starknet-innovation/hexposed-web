@@ -39,11 +39,6 @@ import {
   outsideExecutionToWire,
   randomNonce,
 } from "../lib/snip9";
-import { mockStore } from "../mock/store";
-
-// Mock mode has no real chain to confirm against, so it skips the on-chain
-// wait and advances immediately (matches the rest of the mock data flow).
-const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -268,18 +263,6 @@ export function useRegistration() {
           joinTxHash: result.tx_hash,
         };
 
-        // Mock mode: no chain to confirm against — advance immediately.
-        if (!USE_REAL) {
-          mockStore.setPendingRegistration({
-            walletAddress,
-            derivedAddress: secret,
-            forRound: roundNumber,
-          });
-          saveRegistration({ ...stored, joinTxHash: result.tx_hash, confirmed: true });
-          setState({ status: "ready", data, error: null });
-          return;
-        }
-
         // (6) Wait for the join tx to (pre)confirm before moving the user to
         // the disclosure screen. Until then we sit in `confirming`.
         setState({ status: "confirming", data, error: null });
@@ -338,14 +321,8 @@ export function useRegistration() {
         roundNumber: found.roundNumber,
         joinTxHash: found.joinTxHash || undefined,
       };
-      mockStore.setPendingRegistration({
-        walletAddress: found.walletAddress,
-        derivedAddress: found.secret,
-        forRound: found.roundNumber,
-      });
-
-      // Confirmed previously (or mock mode) → straight to the game.
-      if (!USE_REAL || found.confirmed) {
+      // Confirmed previously → straight to the game.
+      if (found.confirmed) {
         setState({ status: "ready", data, error: null });
         return true;
       }
@@ -387,7 +364,6 @@ export function useRegistration() {
   );
 
   const clear = useCallback((walletAddress?: string, roundNumber?: number) => {
-    mockStore.clearPendingRegistration();
     if (walletAddress && roundNumber !== undefined) clearRegistration(walletAddress, roundNumber);
     setState({ status: "idle", data: null, error: null });
   }, []);

@@ -8,7 +8,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { detectDinner } from "../lib/dinner";
 import type { DinnerInfo } from "../components/LocalProvingToggle";
 
-const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 const STORAGE_KEY = "hexposed.localProving";
 
 export interface LocalProving {
@@ -28,7 +27,6 @@ export function useLocalProving(): LocalProving {
   const [enabled, setEnabledState] = useState(() => localStorage.getItem(STORAGE_KEY) === "1");
 
   useEffect(() => {
-    if (!USE_REAL) return; // mock mode never proves for real
     let live = true;
     void detectDinner().then((d) => {
       if (!live) return;

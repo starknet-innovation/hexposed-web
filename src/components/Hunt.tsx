@@ -5,7 +5,6 @@ import type { AnonymityDto } from "../lib/api";
 import { abbrev, addressNibbles, fmtNum } from "../lib/hex";
 import { computePlayerId } from "../lib/poseidon";
 import { useNowTick } from "../hooks/usePolling";
-import { mockStore } from "../mock/store";
 
 /** Poll a snipe tx until it (pre)confirms or reverts. */
 async function pollTx(hash: string): Promise<{ reverted: boolean; reason: string | null }> {
@@ -59,13 +58,9 @@ export interface TargetStats {
  */
 const MAX_RENDERED_CANDIDATES = 200;
 
-const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
-
 interface Props {
   targetId: string | null;
   anonymity: AnonymityDto | null;
-  /** Address of the hunter (= "me"); used as the eliminator on a successful snipe. */
-  meAddress: string;
   /** Leaderboard-derived stats for the target row (null until first poll). */
   targetStats: TargetStats | null;
   /**
@@ -100,7 +95,7 @@ type HuntState =
   | { kind: "knockout"; txHash?: string }
   | { kind: "error"; address: string; message: string };
 
-export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = false, account, gameContract, threshold }: Props) {
+export function Hunt({ targetId, anonymity, targetStats, readOnly = false, account, gameContract, threshold }: Props) {
   const [state, setState] = useState<HuntState>({ kind: "idle" });
 
   // Reset hunting state when the target changes.
@@ -131,16 +126,10 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
     const ms = 10000 + Math.floor(Math.random() * 2000);
     setState({ kind: "identifying", address, deadline: Date.now() + ms });
     setTimeout(() => {
-      let hit: boolean;
-      if (USE_REAL) {
-        // The exact on-chain check: identify succeeds iff
-        // Poseidon([claimed_secret]) == target_player_id. Compute it locally so
-        // a miss never wastes an on-chain snipe.
-        hit = !!targetId && eqFelt(computePlayerId(address), targetId);
-      } else {
-        // Mock mode: ground truth is in the store.
-        hit = targetId ? mockStore.tryIdentify(targetId, address) : false;
-      }
+      // The exact on-chain check: identify succeeds iff
+      // Poseidon([claimed_secret]) == target_player_id. Compute it locally so
+      // a miss never wastes an on-chain snipe.
+      const hit = !!targetId && eqFelt(computePlayerId(address), targetId);
       setState(hit ? { kind: "hit", address } : { kind: "miss", address });
     }, ms);
   };
@@ -149,18 +138,9 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
     if (state.kind !== "hit" || !targetId) return;
     const address = state.address;
 
-    if (!USE_REAL) {
-      mockStore.eliminateByIdentify(targetId, meAddress);
-      // Reset so the post-elimination state (target gone from leaderboard) is
-      // visible without the "You got them!" panel sticking around.
-      setState({ kind: "idle" });
-      return;
-    }
-
-    // Real mode: the snipe is permissionless (no proof), so it's broadcast from
-    // the user's OWN wallet — `identify_player(claimed_secret, target)` — never
-    // touching our relayer. We poll the tx; the leaderboard poll reflects the
-    // elimination.
+    // The snipe is permissionless (no proof), so it's broadcast from the user's
+    // OWN wallet — `identify_player(claimed_secret, target)` — never touching
+    // our relayer. We poll the tx; the leaderboard poll reflects the elimination.
     if (!account || !gameContract) {
       setState({ kind: "error", address, message: "Connect a wallet to snipe." });
       return;
@@ -192,12 +172,6 @@ export function Hunt({ targetId, anonymity, meAddress, targetStats, readOnly = f
   // (no secret needed). Broadcast from the user's own wallet, like the snipe.
   const onKnockout = () => {
     if (!targetId || !belowThreshold) return;
-
-    if (!USE_REAL) {
-      mockStore.eliminateByIdentify(targetId, meAddress);
-      setState({ kind: "idle" });
-      return;
-    }
     if (!account || !gameContract) {
       setState({ kind: "error", address: targetId, message: "Connect a wallet to knock out." });
       return;

@@ -117,7 +117,7 @@ export function WaitingPanel({
                 </dd>
               </div>
             )}
-            {joinTxHash && joinTxHash !== "0xmock" && (
+            {joinTxHash && (
               <div className="flex items-baseline justify-between gap-4">
                 <dt className="text-muted text-xs uppercase tracking-widest">Your join tx</dt>
                 <dd className="text-ink font-mono text-xs truncate max-w-xs" title={joinTxHash}>

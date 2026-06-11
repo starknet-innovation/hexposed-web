@@ -1,16 +1,5 @@
-// Backend client.
-//
-// Two modes:
-// - **Mock** (default): everything runs in-browser against a fake game with
-//   5 simulated players (see src/mock/). Lets you experiment with the UX
-//   without a backend or any on-chain interaction.
-// - **Real**: set `VITE_BACKEND_URL` (or omit it, to use the Vite dev-server
-//   proxy at /v1/*) AND set `VITE_USE_REAL_BACKEND=1`.
-//
-// In real mode the same `api` object below makes HTTP calls; in mock mode the
-// mocked `mockApi` is re-exported under the same name (no consumer changes).
-const USE_REAL =
-  (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
+// Backend client. Set `VITE_BACKEND_URL` to point at the backend, or omit it to
+// use the Vite dev-server proxy / same-origin `/v1/*`.
 const BASE = (import.meta.env.VITE_BACKEND_URL as string | undefined) ?? "";
 
 // ── Shapes the backend returns (mirroring hexposed-backend/src/dto.rs) ────────
@@ -474,10 +463,7 @@ const realApi = {
     }),
 };
 
-// Toggle: real backend (when VITE_USE_REAL_BACKEND=1) vs in-browser mock.
-// The mock implements the same surface — see src/mock/api.ts.
-import { mockApi } from "../mock/api";
-export const api: typeof realApi = USE_REAL ? realApi : mockApi;
+export const api = realApi;
 
 // ── Identity (the local user) ─────────────────────────────────────────────────
 //

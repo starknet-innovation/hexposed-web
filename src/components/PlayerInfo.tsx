@@ -4,7 +4,6 @@ import type { AnonymityDto, GameInfo, LeaderboardEntry, PlayerDto } from "../lib
 import { proveLocally } from "../lib/dinner";
 import { addressNibbles, fmtNum } from "../lib/hex";
 import { liveScore, ratePerMin } from "../lib/score";
-import { mockStore } from "../mock/store";
 
 interface Props {
   game: GameInfo | null;
@@ -15,17 +14,9 @@ interface Props {
   myAnonymity: AnonymityDto | null;
   nowSec: number;
   /**
-   * Non-null in mock mode — the player_id to drive the mock disclose action.
-   * For impersonation this is the mock player's player_id; for the registered
-   * wallet user it's their derived address. In real-backend mode this is null
-   * (Disclose falls back to a TODO toast).
-   */
-  myPlayerId: string | null;
-  /**
-   * Real-mode disclose key: the player's `secret` when they're an active
-   * registered player in this browser. Null in read-only mode (we hold no
-   * secret) and in mock mode (which discloses via the mock store). When set,
-   * the Disclose button performs the real on-chain disclose via `/v1/disclose`.
+   * Disclose key: the player's `secret` when they're an active registered
+   * player in this browser. Null in read-only mode (we hold no secret). When
+   * set, the Disclose button performs the on-chain disclose via `/v1/disclose`.
    */
   discloseSecret?: string | null;
   /** Round being played; threaded into disclose + anonymity-preview so they hit
@@ -89,7 +80,6 @@ export function PlayerInfo({
   meState,
   myAnonymity,
   nowSec,
-  myPlayerId,
   discloseSecret = null,
   round,
   localProving,
@@ -281,22 +271,6 @@ export function PlayerInfo({
         }
       })();
       return;
-    }
-
-    // Mock mode: pretend it takes 10–12 s (matches Hunt's Identifying pacing).
-    // Capture the current playerId now so an admin-bar impersonation switch
-    // (or a wallet identity change) mid-wait can't redirect the write.
-    if (myPlayerId) {
-      const targetPlayerId = myPlayerId;
-      const ms = 10000 + Math.floor(Math.random() * 2000);
-      const deadline = Date.now() + ms;
-      setDiscloseState({ kind: "pending", positions, deadline });
-      setTimeout(() => {
-        mockStore.disclose(targetPlayerId, positions);
-        setSelected(new Set());
-        setPreview(null);
-        setDiscloseState({ kind: "idle" });
-      }, ms);
     }
   };
 

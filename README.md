@@ -3,16 +3,14 @@
 React + Vite + TypeScript + Tailwind frontend for the Hexposed game. Reads/writes
 against the [`hexposed-backend`][backend].
 
-> **V0 alignment.** In real-backend mode the full play loop — join, disclose,
-> hunt, snipe — is wired against the live mainnet V0 deploy
-> (`hexposed-contract` V0 section in that repo's README). Join uses the V0
-> **wallet-in-proof** path: the wallet signs a SNIP-9 OutsideExecution that
-> wraps `prove_join(secret)`, the backend's relayer broadcasts it, and the
-> on-chain `player_owner` ends up being the user's wallet — not the relayer.
-> The mock store implements the same V0 game shape (per-round cadence,
-> threshold cadence, per-round roster) for offline UX work. The earlier
-> "bounded-roster" off-chain anonymity layer is **legacy** — V0 binds wallet ↔
-> player_id publicly on-chain via `PlayerJoined.owner`.
+> **V0 alignment.** The full play loop — join, disclose, hunt, snipe — is wired
+> against the live mainnet V0 deploy (`hexposed-contract` V0 section in that
+> repo's README). Join uses the V0 **wallet-in-proof** path: the wallet signs a
+> SNIP-9 OutsideExecution that wraps `prove_join(secret)`, the backend's relayer
+> broadcasts it, and the on-chain `player_owner` ends up being the user's wallet
+> — not the relayer. The earlier "bounded-roster" off-chain anonymity layer is
+> **legacy** — V0 binds wallet ↔ player_id publicly on-chain via
+> `PlayerJoined.owner`.
 
 ## Routes
 
@@ -46,27 +44,14 @@ they've joined; disconnecting returns to `/`.
 
 ## Dev
 
-By default the frontend runs in **mock mode** — an entirely in-browser game
-with 5 simulated players, no backend or on-chain interaction. Use this to
-experiment with the UX:
+The frontend talks to the real backend through the Vite dev-server `/v1` proxy:
 
 ```bash
 npm install
 npm run dev    # http://127.0.0.1:5173
 ```
 
-A top admin bar lets you impersonate any of the five players, advance the
-disclosure threshold (auto-eliminates anyone below it), and reset the whole
-simulation to zero.
-
-To talk to the **real backend** instead (against the live mainnet contract),
-set `VITE_USE_REAL_BACKEND=1`. This single flag switches the `api` client
-(`src/lib/api.ts`) from the in-browser mock to the real backend, reached through
-the Vite dev-server `/v1` proxy:
-
-```bash
-VITE_USE_REAL_BACKEND=1 npm run dev
-```
+Run a backend locally for it to reach (against the live mainnet contract):
 
 ```bash
 # In one shell — backend on :8080 against the V0 mainnet round 1 game
@@ -85,18 +70,8 @@ OPERATOR_TOKEN=devtoken BIND_ADDR=127.0.0.1:8080 cargo run
 
 ## Status
 
-**Mock mode (default):** entirely in-browser. Fully playable:
-- 5 simulated players (Alice/Bob/Carol/Dave/Eve) with starting disclosures and
-  scores accumulating live.
-- The admin bar (top) impersonates any of them, advances the threshold
-  (auto-eliminates below), or resets the world.
-- Disclose, hunt, and snipe all mutate the in-memory store so the simulation
-  visibly evolves: scores rebase on flush, anonymity sets shrink, eliminated
-  players freeze. See `src/mock/`.
-
-**Real-backend mode (`VITE_USE_REAL_BACKEND=1`):** the **full play loop** —
-join, disclose, hunt, snipe — is wired live against the mainnet V0 round via
-the backend. Reads (`/v1/leaderboard`, `/v1/player/:id`, `/v1/anonymity/:id`,
+The **full play loop** — join, disclose, hunt, snipe — is wired live against
+the mainnet V0 round via the backend. Reads (`/v1/leaderboard`, `/v1/player/:id`, `/v1/anonymity/:id`,
 `/v1/factory`) are issued with `fetch(..., { cache: "no-store" })` so polled
 state (leaderboard / player / anonymity) refreshes live rather than being
 served from the browser's HTTP cache. Sortable leaderboard, real-time

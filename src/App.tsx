@@ -15,17 +15,12 @@ import { computePlayerId } from "./lib/poseidon";
 import type { AnonymityDto, FactoryInfo, Leaderboard as LB, Me, PlayerDto } from "./lib/api";
 import { joinWindowOpen, roundDisplay } from "./lib/rounds";
 import { useNowTick, usePolling } from "./hooks/usePolling";
-import { useMockVersion } from "./hooks/useMockStore";
 import { useLocalProving } from "./hooks/useLocalProving";
 import { useRegistration } from "./hooks/useRegistration";
 import { useWallet } from "./hooks/useWallet";
 import { useGameSounds } from "./hooks/useGameSounds";
 import { initSoundUnlock } from "./lib/sounds";
 import { ratePerMin } from "./lib/score";
-import { mockStore } from "./mock/store";
-
-// Mock mode is the default; toggle off by setting VITE_USE_REAL_BACKEND=1.
-const USE_REAL = (import.meta.env.VITE_USE_REAL_BACKEND as string | undefined) === "1";
 
 function App() {
   // One round per route: `/:round`. Everything below is scoped to this round
@@ -36,30 +31,22 @@ function App() {
 
   const wallet = useWallet();
   const reg = useRegistration();
-  const storeVersion = useMockVersion();
 
   // App-wide "prove on my laptop" state: dinner detection + persisted opt-in +
   // resolved prove target. Shared by the top-bar toggle, registration, and
   // disclose. `lp.target` is null ⇒ prove on the backend.
   const lp = useLocalProving();
 
-  // Base `me` follows the AdminBar's impersonation in mock mode and
-  // localStorage in real mode. When the wallet user is actively in their
-  // registered round, the effective `me` is overridden below to the
-  // derived round-secret address.
-  const [baseMe, setBaseMe] = useState<Me>(() => (USE_REAL ? loadMe() : derivedMe()));
-  useEffect(() => {
-    if (USE_REAL) return;
-    setBaseMe(derivedMe());
-  }, [storeVersion]);
+  // Base `me` comes from localStorage (or the AdminBar identity editor). When
+  // the wallet user is actively in their registered round, the effective `me`
+  // is overridden below to the derived round-secret address.
+  const [baseMe, setBaseMe] = useState<Me>(loadMe);
 
   const [editing, setEditing] = useState(false);
   const [huntTargetId, setHuntTargetId] = useState<string | null>(null);
 
   const nowSec = useNowTick(250);
-  // Mock store mutates instantly — re-poll on storeVersion so the UI doesn't
-  // wait for the next interval. Tighter interval in mock for a snappier feel.
-  const pollMs = USE_REAL ? 3000 : 500;
+  const pollMs = 3000;
 
   // Leaderboard polls first — it doesn't need `me`, but `me` derivation
   // depends on the round number it carries, so we declare it before the
@@ -67,7 +54,7 @@ function App() {
   const { data: lb, err: lbErr } = usePolling<LB>(
     () => api.leaderboardRound(round),
     pollMs,
-    [round, storeVersion],
+    [round],
   );
 
   const players = lb?.players ?? [];
@@ -166,12 +153,12 @@ function App() {
   const { data: meState } = usePolling<PlayerDto>(
     () => api.playerRound(round, me.player_id),
     pollMs,
-    [round, me.player_id, storeVersion],
+    [round, me.player_id],
   );
   const { data: myAnon } = usePolling<AnonymityDto>(
     () => api.anonymityRound(round, me.player_id),
     pollMs,
-    [round, me.player_id, storeVersion],
+    [round, me.player_id],
   );
   const { data: targetAnon } = usePolling<AnonymityDto>(
     () =>
@@ -179,7 +166,7 @@ function App() {
         ? api.anonymityRound(round, huntTargetId)
         : Promise.resolve(null as unknown as AnonymityDto),
     pollMs,
-    [round, huntTargetId, storeVersion],
+    [round, huntTargetId],
   );
 
   // On "/" without a wallet, `me` is the mock-impersonated default (Alice) —
@@ -192,13 +179,6 @@ function App() {
   useEffect(() => {
     if (meIsSelf && huntTargetId === me.player_id) setHuntTargetId(null);
   }, [meIsSelf, huntTargetId, me.player_id]);
-
-  // When impersonation changes (mock mode), clear any in-progress hunt so we
-  // don't accidentally hunt "ourselves" mid-action.
-  useEffect(() => {
-    if (USE_REAL) return;
-    setHuntTargetId(null);
-  }, [me.player_id]);
 
   const onSelectPlayer = (id: string) => {
     if (meIsSelf && id === me.player_id) return;
@@ -247,12 +227,6 @@ function App() {
       eliminated: entry.status === "eliminated",
     };
   }, [huntTargetId, players, game]);
-
-  // The playerId the Disclose action should target. In mock mode this is
-  // simply `me.player_id` (either the impersonated mock's playerId or the
-  // wallet-registered user's derived address). In real mode it's null —
-  // PlayerInfo falls back to a TODO toast.
-  const myPlayerId = USE_REAL ? null : me.player_id;
 
   // What to show on "/" depends on a small state machine:
   //   - no wallet                       → Landing (or read-only Hunt preview on row click)
@@ -368,7 +342,6 @@ function App() {
               meState={meState}
               myAnonymity={myAnon}
               nowSec={nowSec}
-              myPlayerId={myPlayerId}
               round={round}
               discloseSecret={isInOwnRound && reg.data ? reg.data.derivedAddress : null}
               localProving={lp.target}
@@ -381,7 +354,6 @@ function App() {
             <Hunt
               targetId={huntTargetId}
               anonymity={huntTargetId ? targetAnon : null}
-              meAddress={me.address}
               targetStats={targetStats}
               round={round}
               account={wallet.account}
@@ -485,7 +457,6 @@ function App() {
                 <Hunt
                   targetId={huntTargetId}
                   anonymity={targetAnon}
-                  meAddress={me.address}
                   targetStats={targetStats}
                   round={round}
                   account={wallet.account}
@@ -521,15 +492,6 @@ function App() {
       {lbErr && <ErrorBar message={lbErr} />}
     </div>
   );
-}
-
-/** In mock mode, derive `me` from the currently-impersonated mock player. */
-function derivedMe(): Me {
-  const s = mockStore.get();
-  const cur = s.players.find((p) => p.handle === s.impersonating);
-  return cur
-    ? { player_id: cur.playerId, address: cur.address }
-    : { player_id: "0x0", address: "0x0" };
 }
 
 function ErrorBar({ message }: { message: string }) {
