@@ -253,9 +253,9 @@ export const mockApi = {
     return { round, start_at, cleared: start_at === null || start_at === 0 };
   },
 
-  // Mock wallets support modern SNIP-9 v2.
-  async snip9Version(_wallet: string): Promise<{ version: string | null }> {
-    return { version: "2" };
+  // Mock wallets are deployed and support modern SNIP-9 v2.
+  async snip9Version(_wallet: string): Promise<{ version: string | null; deployed: boolean }> {
+    return { version: "2", deployed: true };
   },
 
   // Mock has no automation controller — report it off and accept (no-op) sets.

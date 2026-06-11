@@ -152,7 +152,17 @@ export function useRegistration() {
         //     backend inspects the account's entry points. We then sign the
         //     matching typed data and the backend calls the matching
         //     execute_from_outside* selector. Older accounts speak v1 only.
-        const { version: detected } = await api.snip9Version(walletAddress);
+        const { version: detected, deployed } = await api.snip9Version(walletAddress);
+        if (!deployed) {
+          // Undeployed (counterfactual) account: it has no entry points yet, so
+          // SNIP-9 can't be detected — but the real fix is to activate it, not
+          // to switch wallets. Our join is gasless, so the user must deploy it
+          // themselves first (any transaction activates it).
+          throw new Error(
+            "Your wallet isn't activated on Starknet yet. Open your wallet, add a little " +
+              "STRK or ETH, and make any transaction to deploy it — then come back and register.",
+          );
+        }
         if (detected !== "1" && detected !== "2") {
           throw new Error(
             "This wallet doesn't support gasless joins (SNIP-9 outside execution). Try Ready or Braavos.",

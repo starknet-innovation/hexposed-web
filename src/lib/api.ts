@@ -391,9 +391,12 @@ const realApi = {
   joinOnChain: (req: JoinRequest) =>
     postJson<JoinResponse>("/v1/join", req),
   /** Which SNIP-9 OutsideExecution version a wallet supports ("1" | "2" | null),
-   * detected server-side (the browser can't read the node directly — CORS). */
+   * detected server-side (the browser can't read the node directly — CORS).
+   * `deployed` is false when the account isn't on-chain yet — in which case
+   * `version` is null because an undeployed account has no entry points, which
+   * is a distinct situation from "deployed but lacks SNIP-9". */
   snip9Version: (wallet: string) =>
-    get<{ version: string | null }>(`/v1/snip9-version/${wallet}`),
+    get<{ version: string | null; deployed: boolean }>(`/v1/snip9-version/${wallet}`),
   /** Local-proving split, step 1: ask the backend to sign a virtual Tx A for the
    * client to prove locally (via dinner). Returns the signed tx + reference block. */
   joinPrepare: (req: JoinRequest) =>
