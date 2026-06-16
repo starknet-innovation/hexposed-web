@@ -42,8 +42,8 @@ export function RoundsIndex() {
         nowSec={nowSec}
         wallet={wallet}
         dinner={lp.dinner}
-        useLocalProving={lp.enabled}
-        onToggleLocalProving={lp.setEnabled}
+        localProvingStatus={lp.status}
+        onToggleLocalProving={lp.toggle}
       />
 
       <main className="flex-1 overflow-auto px-6 py-10">

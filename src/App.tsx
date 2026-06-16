@@ -287,8 +287,8 @@ function App() {
         nowSec={nowSec}
         wallet={wallet}
         dinner={lp.dinner}
-        useLocalProving={lp.enabled}
-        onToggleLocalProving={lp.setEnabled}
+        localProvingStatus={lp.status}
+        onToggleLocalProving={lp.toggle}
       />
 
       {showFinalRanking ? (
