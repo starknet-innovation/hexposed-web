@@ -14,6 +14,7 @@ import { isMuted, setMuted } from "../lib/sounds";
 import type { WalletConn } from "../hooks/useWallet";
 import { LocalProvingToggle } from "./LocalProvingToggle";
 import type { DinnerInfo } from "./LocalProvingToggle";
+import type { LocalProvingStatus } from "../hooks/useLocalProving";
 
 /** One open round's display state, computed by App from `/v1/factory` (or the
  * active-game fallback). */
@@ -41,10 +42,10 @@ interface Props {
   /** Detected local proving companion (dinner), or null. Drives the top-bar
    * "prove locally" toggle. */
   dinner: DinnerInfo | null;
-  /** Whether local proving is chosen (app-wide, persisted). */
-  useLocalProving: boolean;
-  /** Toggle the local-proving preference. */
-  onToggleLocalProving: (v: boolean) => void;
+  /** Local-proving lifecycle state (idle/detecting/ready/unavailable). */
+  localProvingStatus: LocalProvingStatus;
+  /** Start detection or turn local proving off. */
+  onToggleLocalProving: () => void;
 }
 
 export function SiteHeader({
@@ -52,7 +53,7 @@ export function SiteHeader({
   nowSec,
   wallet,
   dinner,
-  useLocalProving,
+  localProvingStatus,
   onToggleLocalProving,
 }: Props) {
   const { address, busy, error, connect, disconnect } = wallet;
@@ -93,11 +94,12 @@ export function SiteHeader({
         </button>
 
         {/* App-wide "prove on my laptop" toggle. Sits next to the wallet
-            controls; greyed out (with an install nudge) when no dinner. */}
+            controls. OFF by default; clicking probes for the dinner companion
+            (the only point the browser asks for local-network access). */}
         <div className="mr-3">
           <LocalProvingToggle
             dinner={dinner}
-            enabled={useLocalProving}
+            status={localProvingStatus}
             onToggle={onToggleLocalProving}
           />
         </div>

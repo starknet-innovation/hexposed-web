@@ -1,62 +1,80 @@
-// App-wide "prove on my laptop" state: detect the dinner companion, hold the
-// persisted opt-in, and resolve the prove target. Shared by every view that
-// renders the top-bar toggle (round view + rounds index) and by the proving
-// call sites (registration + disclose), so detection and the preference stay
-// consistent across routes.
+// App-wide "prove on my laptop" state: hold the opt-in, detect the dinner
+// companion ON DEMAND (never on page load), and resolve the prove target.
+// Shared by every view that renders the top-bar toggle (round view + rounds
+// index) and by the proving call sites (registration + disclose).
+//
+// IMPORTANT: detection probes a localhost address, which makes the browser show
+// a "this site wants to access devices on your local network" prompt. We must
+// NOT do that on first visit — it's alarming and unexplained. So detection only
+// runs when the user explicitly clicks "prove locally". Default is OFF.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { detectDinner } from "../lib/dinner";
 import type { DinnerInfo } from "../components/LocalProvingToggle";
 
-const STORAGE_KEY = "hexposed.localProving";
+/**
+ * Local-proving lifecycle:
+ *   idle        — off; no companion probed yet (initial state, every load)
+ *   detecting   — user clicked; probing for dinner ("Looking for dinner…")
+ *   ready       — dinner found and usable; local proving is ON
+ *   unavailable — dinner not found / not ready / access denied
+ */
+export type LocalProvingStatus = "idle" | "detecting" | "ready" | "unavailable";
 
 export interface LocalProving {
-  /** Detected companion, or null when none is running (real mode only). */
+  /** Detected companion, or null when none is running / not yet probed. */
   dinner: DinnerInfo | null;
-  /** Whether the user opted to prove locally (persisted). */
+  status: LocalProvingStatus;
+  /** Whether local proving is active (status === "ready"). */
   enabled: boolean;
-  /** Set + persist the opt-in. */
-  setEnabled: (v: boolean) => void;
-  /** Resolved prove target — `{baseUrl, network}` when enabled AND dinner is
-   * ready, else null (prove on the backend). */
+  /** Start detection (when idle/unavailable) or turn off (when ready). */
+  toggle: () => void;
+  /** Resolved prove target — `{baseUrl, network}` when ready, else null
+   * (prove on the backend). */
   target: { baseUrl: string; network: string } | null;
 }
 
 export function useLocalProving(): LocalProving {
   const [dinner, setDinner] = useState<DinnerInfo | null>(null);
-  const [enabled, setEnabledState] = useState(() => localStorage.getItem(STORAGE_KEY) === "1");
+  const [status, setStatus] = useState<LocalProvingStatus>("idle");
 
+  const toggle = useCallback(() => {
+    if (status === "detecting") return; // a probe is already in flight
+    if (status === "ready") {
+      // Turn local proving back off.
+      setDinner(null);
+      setStatus("idle");
+      return;
+    }
+    // idle | unavailable → enter "detecting". The actual probe runs in the
+    // effect below, AFTER this state paints, so the user sees "Looking for
+    // dinner…" before the browser's local-network access prompt appears.
+    setStatus("detecting");
+  }, [status]);
+
+  // Probe for dinner once the "detecting" state has rendered. Keeping the
+  // network call out of the click handler guarantees the "Looking for dinner…"
+  // message is on screen before the access prompt (the request triggers it).
   useEffect(() => {
+    if (status !== "detecting") return;
     let live = true;
     void detectDinner().then((d) => {
       if (!live) return;
-      setDinner(d);
-      // Default ON when dinner is available and the user hasn't made an explicit
-      // choice yet (no stored preference). An explicit off ("0") is respected.
-      // Not persisted, so it stays a default rather than a committed choice.
-      if (d?.ready && localStorage.getItem(STORAGE_KEY) === null) {
-        setEnabledState(true);
-      }
+      setDinner(d); // may be null, or non-null but not ready
+      setStatus(d?.ready ? "ready" : "unavailable");
     });
     return () => {
       live = false;
     };
-  }, []);
+  }, [status]);
 
-  const setEnabled = useCallback((v: boolean) => {
-    setEnabledState(v);
-    try {
-      localStorage.setItem(STORAGE_KEY, v ? "1" : "0");
-    } catch {
-      /* private mode / storage disabled — in-memory only */
-    }
-  }, []);
+  const enabled = status === "ready";
 
   // The game is pinned to mainnet, so the dinner network is too.
   const target = useMemo(
-    () => (dinner?.ready && enabled ? { baseUrl: dinner.baseUrl, network: "mainnet" } : null),
-    [dinner, enabled],
+    () => (enabled && dinner?.ready ? { baseUrl: dinner.baseUrl, network: "mainnet" } : null),
+    [enabled, dinner],
   );
 
-  return { dinner, enabled, setEnabled, target };
+  return { dinner, status, enabled, toggle, target };
 }
