@@ -1,9 +1,29 @@
-// Tiny synthesized sound effects for game events (Web Audio — no asset files).
-// Each event has a short, distinct motif. Browsers block audio until the user
-// interacts, so we resume the AudioContext on the first gesture; until then
-// play() is a silent no-op. A mute toggle is persisted in localStorage.
+// Voice-clip sound effects for game events. The MP3 assets live in
+// `public/sounds/` and are served at `${BASE_URL}sounds/<file>.mp3`. Browsers
+// block audio until the user interacts with the page, so we flip `unlocked` on
+// the first gesture and play() is a silent no-op until then. A mute toggle is
+// persisted in localStorage (read by SiteHeader).
 
-let ctx: AudioContext | null = null;
+const ASSET_BASE = (import.meta.env.BASE_URL as string | undefined) ?? "/";
+const clipUrl = (file: string) => `${ASSET_BASE}sounds/${file}`;
+
+// One clip per game event.
+const CLIPS = {
+  /** A player joins the round. */
+  playerJoin: "play-with-us.mp3",
+  /** A player discloses a digit. */
+  disclose: "watch-this.mp3",
+  /** The game transitions REGISTRATION → PLAY. */
+  gameStart: "scramble-scramble.mp3",
+  /** A player falls below the disclosure threshold. */
+  belowThreshold: "are-you-still-playing.mp3",
+  /** A snipe lands (any elimination). */
+  amazingShot: "amazing-shot.mp3",
+  /** The sniped player's reaction — plays right after `amazingShot`. */
+  imDead: "ack-i-m-dead.mp3",
+} as const;
+type ClipName = keyof typeof CLIPS;
+
 let unlocked = false;
 
 const MUTE_KEY = "hexposed.muted";
@@ -27,27 +47,23 @@ export function setMuted(m: boolean): void {
   }
 }
 
-function getCtx(): AudioContext | null {
-  if (typeof window === "undefined") return null;
-  if (!ctx) {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return null;
-    try {
-      ctx = new AC();
-    } catch {
-      return null;
-    }
+// Warm the browser cache so the first real play has no fetch latency. Created
+// lazily on unlock; actual playback uses fresh Audio elements so overlapping
+// events (and the amazing-shot → imDead sequence) don't fight over one element.
+function preload(): void {
+  if (typeof Audio === "undefined") return;
+  for (const file of Object.values(CLIPS)) {
+    const a = new Audio(clipUrl(file));
+    a.preload = "auto";
   }
-  return ctx;
 }
 
-/** Resume the AudioContext on the first user gesture (autoplay policy). Call once. */
+/** Mark audio unlocked on the first user gesture (autoplay policy). Call once. */
 export function initSoundUnlock(): void {
   if (unlocked || typeof window === "undefined") return;
   const unlock = () => {
-    const c = getCtx();
-    if (c && c.state === "suspended") void c.resume();
     unlocked = true;
+    preload();
     window.removeEventListener("pointerdown", unlock);
     window.removeEventListener("keydown", unlock);
   };
@@ -55,71 +71,36 @@ export function initSoundUnlock(): void {
   window.addEventListener("keydown", unlock);
 }
 
-interface Note {
-  freq: number;
-  /** Start offset (s) from now. */
-  start: number;
-  /** Duration (s). */
-  dur: number;
-  type?: OscillatorType;
-  gain?: number;
+const VOLUME = 0.85;
+
+/** Play a clip once. Resolves when started (or silently when muted/locked). */
+function playClip(name: ClipName): Promise<HTMLAudioElement | null> {
+  if (muted || !unlocked || typeof Audio === "undefined") return Promise.resolve(null);
+  const a = new Audio(clipUrl(CLIPS[name]));
+  a.volume = VOLUME;
+  return a.play().then(
+    () => a,
+    () => null, // autoplay blocked / interrupted — ignore
+  );
 }
 
-function play(notes: Note[]): void {
-  if (muted) return;
-  const c = getCtx();
-  if (!c || c.state !== "running") return; // not unlocked yet → silent
-  const now = c.currentTime;
-  for (const n of notes) {
-    const osc = c.createOscillator();
-    const g = c.createGain();
-    osc.type = n.type ?? "sine";
-    osc.frequency.value = n.freq;
-    const t0 = now + n.start;
-    const peak = n.gain ?? 0.18;
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(peak, t0 + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
-    osc.connect(g).connect(c.destination);
-    osc.start(t0);
-    osc.stop(t0 + n.dur + 0.03);
-  }
-}
-
-// Distinct motifs, kept short and low-volume so they read as feedback, not noise.
 export const sounds = {
-  /** New player registers — friendly rising two-note ding. */
-  register: () =>
-    play([
-      { freq: 523.25, start: 0, dur: 0.12 },
-      { freq: 783.99, start: 0.1, dur: 0.2 },
-    ]),
-  /** A disclosure — a single soft blip. */
-  disclose: () => play([{ freq: 880, start: 0, dur: 0.09, type: "triangle" }]),
-  /** Leaderboard overtake — quick upward swoosh. */
-  overtake: () =>
-    play([
-      { freq: 440, start: 0, dur: 0.1, type: "sawtooth", gain: 0.13 },
-      { freq: 660, start: 0.07, dur: 0.13, type: "sawtooth", gain: 0.13 },
-    ]),
-  /** A snipe / elimination — descending "zap". */
-  snipe: () =>
-    play([
-      { freq: 320, start: 0, dur: 0.16, type: "square", gain: 0.16 },
-      { freq: 110, start: 0.07, dur: 0.22, type: "square", gain: 0.16 },
-    ]),
-  /** Game starts — ascending C–E–G fanfare. */
-  gameStart: () =>
-    play([
-      { freq: 523.25, start: 0, dur: 0.16 },
-      { freq: 659.25, start: 0.13, dur: 0.16 },
-      { freq: 783.99, start: 0.26, dur: 0.28 },
-    ]),
-  /** Game ends — descending G–E–C resolve. */
-  gameEnd: () =>
-    play([
-      { freq: 783.99, start: 0, dur: 0.22 },
-      { freq: 659.25, start: 0.2, dur: 0.22 },
-      { freq: 523.25, start: 0.4, dur: 0.45 },
-    ]),
+  /** A player joined — "Play with us". */
+  playerJoin: () => void playClip("playerJoin"),
+  /** A disclosure — "Watch this". */
+  disclose: () => void playClip("disclose"),
+  /** Game starts — "Scramble scramble". */
+  gameStart: () => void playClip("gameStart"),
+  /** A player dropped below threshold — "Are you still playing". */
+  belowThreshold: () => void playClip("belowThreshold"),
+  /**
+   * A snipe / elimination — "Amazing shot", then the victim's "Ack I'm dead"
+   * right after it finishes.
+   */
+  snipeKill: () => {
+    void playClip("amazingShot").then((shot) => {
+      if (!shot) return; // muted, locked, or blocked — skip the follow-up too
+      shot.addEventListener("ended", () => void playClip("imDead"), { once: true });
+    });
+  },
 };
