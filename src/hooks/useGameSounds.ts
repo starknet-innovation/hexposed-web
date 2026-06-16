@@ -1,34 +1,46 @@
 // Detects game events by diffing successive leaderboard/game polls and plays a
-// sound for each: register, disclose, snipe (elimination), leaderboard overtake,
-// game start, game end. No sound is played for the first (baseline) snapshot.
+// voice clip for each:
+//   - a player joins            → "Play with us"
+//   - a player discloses a digit → "Watch this"
+//   - the game starts (REG→PLAY) → "Scramble scramble"
+//   - a player crosses below the disclosure threshold → "Are you still playing"
+//   - a player is eliminated (sniped) → "Amazing shot" then "Ack I'm dead"
+// No sound is played for the first (baseline) snapshot, nor once the game ends.
 
 import { useEffect, useRef } from "react";
 import type { GameInfo, LeaderboardEntry } from "../lib/api";
 import { sounds } from "../lib/sounds";
 
 interface Snapshot {
-  players: Map<string, { disclosed_count: number; status: string }>;
-  /** Active players' ids ordered by live_score desc (what the leaderboard shows). */
-  activeOrder: string[];
+  players: Map<string, { disclosed: number; status: string }>;
+  /** Live disclosure threshold (nibbles) at this poll. */
+  threshold: number;
   playStarted: boolean;
   gameEnded: boolean;
 }
 
+/**
+ * Live threshold: the backend-computed `threshold` when present, else derive it
+ * the way the contract does — `min(floor((now - start) / epoch) * growth, 63)`.
+ */
+function currentThreshold(game: GameInfo | null): number {
+  if (!game) return 0;
+  if (game.threshold != null) return game.threshold;
+  if (game.play_started === false) return 0;
+  const { start_timestamp, epoch_duration_seconds, threshold_growth_per_epoch } = game;
+  if (!start_timestamp || !epoch_duration_seconds || !threshold_growth_per_epoch) return 0;
+  const now = Date.now() / 1000;
+  if (now <= start_timestamp) return 0;
+  const epoch = Math.floor((now - start_timestamp) / epoch_duration_seconds);
+  return Math.min(epoch * threshold_growth_per_epoch, 63);
+}
+
 function snapshot(players: LeaderboardEntry[], game: GameInfo | null): Snapshot {
-  const map = new Map<string, { disclosed_count: number; status: string }>();
-  for (const p of players) map.set(p.player_id, { disclosed_count: p.disclosed_count, status: p.status });
-  const activeOrder = players
-    .filter((p) => p.status === "active")
-    .slice()
-    .sort((a, b) => {
-      const av = BigInt(a.live_score);
-      const bv = BigInt(b.live_score);
-      return av < bv ? 1 : av > bv ? -1 : 0;
-    })
-    .map((p) => p.player_id);
+  const map = new Map<string, { disclosed: number; status: string }>();
+  for (const p of players) map.set(p.player_id, { disclosed: p.disclosed_count, status: p.status });
   return {
     players: map,
-    activeOrder,
+    threshold: currentThreshold(game),
     playStarted: game?.play_started ?? false,
     gameEnded: game?.game_ended ?? false,
   };
@@ -42,39 +54,36 @@ export function useGameSounds(players: LeaderboardEntry[], game: GameInfo | null
     prev.current = cur;
     if (!p) return; // baseline — establish state silently, no sound
 
-    // Game lifecycle. End takes precedence and suppresses the rest.
-    if (!p.gameEnded && cur.gameEnded) {
-      sounds.gameEnd();
-      return;
-    }
+    // Once the round ends, stay quiet (suppress the end-of-round status churn).
+    if (cur.gameEnded) return;
+
     if (!p.playStarted && cur.playStarted) sounds.gameStart();
 
     let newPlayer = false;
     let disclosed = false;
-    let eliminated = false;
+    let sniped = false;
+    let wentBelow = false;
     for (const [id, c] of cur.players) {
       const before = p.players.get(id);
       if (!before) {
-        newPlayer = true;
+        newPlayer = true; // a freshly joined player — no threshold taunt yet
         continue;
       }
-      if (c.disclosed_count > before.disclosed_count) disclosed = true;
-      if (before.status === "active" && c.status === "eliminated") eliminated = true;
+      if (c.disclosed > before.disclosed) disclosed = true;
+      if (before.status === "active" && c.status === "eliminated") sniped = true;
+      // Crossed from compliant (at/above threshold) to below it, while still
+      // active. Threshold can rise between polls, so compare each side to its
+      // own snapshot's threshold.
+      if (c.status === "active") {
+        const wasBelow = before.disclosed < p.threshold;
+        const isBelow = c.disclosed < cur.threshold;
+        if (!wasBelow && isBelow) wentBelow = true;
+      }
     }
-    if (newPlayer) sounds.register();
-    if (disclosed) sounds.disclose();
-    if (eliminated) sounds.snipe();
 
-    // Overtake: the relative order of players active in BOTH snapshots changed.
-    // Only while the game is in play, and only when no add/disclose/elimination
-    // already explains a reshuffle (those have their own sounds) — so this fires
-    // on a "pure" rank flip from score accrual.
-    if (cur.playStarted && !newPlayer && !disclosed && !eliminated) {
-      const prevActive = new Set(p.activeOrder);
-      const curActive = new Set(cur.activeOrder);
-      const before = p.activeOrder.filter((id) => curActive.has(id)).join(",");
-      const after = cur.activeOrder.filter((id) => prevActive.has(id)).join(",");
-      if (before !== after) sounds.overtake();
-    }
+    if (newPlayer) sounds.playerJoin();
+    if (disclosed) sounds.disclose();
+    if (wentBelow) sounds.belowThreshold();
+    if (sniped) sounds.snipeKill();
   }, [players, game]);
 }
