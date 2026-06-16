@@ -55,10 +55,17 @@ export function useLocalProving(): LocalProving {
   // Probe for dinner once the "detecting" state has rendered. Keeping the
   // network call out of the click handler guarantees the "Looking for dinner…"
   // message is on screen before the access prompt (the request triggers it).
+  //
+  // A refused localhost connection (dinner not running) rejects almost
+  // instantly, so without a floor the "Looking for dinner…" line would flash by
+  // and the result would feel abrupt. Hold the "detecting" state for at least
+  // MIN_DETECT_MS so the search reads as deliberate.
   useEffect(() => {
     if (status !== "detecting") return;
     let live = true;
-    void detectDinner().then((d) => {
+    const MIN_DETECT_MS = 10_000;
+    const minDelay = new Promise((r) => setTimeout(r, MIN_DETECT_MS));
+    void Promise.all([detectDinner(), minDelay]).then(([d]) => {
       if (!live) return;
       setDinner(d); // may be null, or non-null but not ready
       setStatus(d?.ready ? "ready" : "unavailable");
